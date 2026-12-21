@@ -71,9 +71,9 @@ argMappings:
 
 The OE exits at startup if two mappings have the same `schemaId`, `source` and `target`. Mappings with different sources may share a target, such as `Query.personInfo(nic:)` and `Query.ownerOf(nic:)` both mapped to `person(nic:)`.
 
-A mapping binds wherever its source field appears in a query, because a coordinate names the field by its parent type, not by a path from the root. `PersonInfo.ownedVehicles(year:)` binds under `personInfo` and under any other field of type `PersonInfo`. A mapped argument is sent with every provider field under its `target` path that is selected below the consumer field carrying the argument. When sibling fields, such as two aliases, give the same mapped argument different values, the OE sends a separate provider query for each value. When one of the fields is inside the other, the OE sends one value for both: with a single mapping, the outer field's value.
+A mapping binds wherever its source field appears in a query, because a coordinate names the field by its parent type, not by a path from the root. `PersonInfo.ownedVehicles(year:)` binds under `personInfo` and under any other field of type `PersonInfo`. A mapped argument is sent with every provider field under its `target` path that is selected below the consumer field carrying the argument. When sibling fields, such as two aliases, give the same mapped argument different values, the OE sends a separate provider query for each value, except inside the items of a list. When one of the fields is inside the other, the OE sends one value for both: with a single mapping, the outer field's value.
 
-A mapping on a field inside the items of a list field with `@sourceInfo` isn't sent, and the OE reports no error. With `Vehicle.fines(year:)` mapped to `vehicle.list.data.fines(year:)` and `ownedVehicles` read from `vehicle.list.data`, the query `ownedVehicles { fines(year: 2024) { amount } }` asks the provider for `data { fines { amount } }`, without `year`.
+The OE reads a list field with `@sourceInfo` and all of its items with one provider query, and a mapped argument on a field inside the items is sent with that query. With `Vehicle.fines(year:)` mapped to `vehicle.list.data.fines(year:)` and `ownedVehicles` read from `vehicle.list.data`, the query `ownedVehicles { fines(year: 2024) { amount } }` asks the provider for `data { fines(year: $year) { amount } }`. One query sends one value, so every field inside the items that is read below a `target` path must take the same value for it. Otherwise the OE rejects the query with `BAD_REQUEST`: for example, for the aliases `a: fines(year: 2024)` and `b: fines(year: 2023)`, or for a field `fineCount` read from `vehicle.list.data.fines.count` next to `fines(year: 2024)`, because `fineCount` isn't selected below `fines` and takes no `year`. Two aliases of the list field itself are read with separate queries, so `a: ownedVehicles { fines(year: 2024) { amount } }` and `b: ownedVehicles { fines(year: 2023) { amount } }` work.
 
 The OE sends each mapped argument as a variable in the [GraphQL over HTTP](https://http-spec.graphql.org/draft/) `variables` member, not written into the query text. The value is the consumer's, after variable defaults and schema defaults are applied, and it may be a list or an input object. For example, with the mapping above, the Identity Registry provider receives:
 
@@ -147,6 +147,7 @@ Not supported, and rejected with `BAD_REQUEST`:
 
 - selections on fields of interface or union type, because the OE can't tell which type a provider returned;
 - selections on a list field without `@sourceInfo`, because there is no provider list to read the items from;
+- fields inside the items of a list that need different values of one mapped argument, because one provider query reads the whole list (see [argMappings](#argmappings));
 - introspection (`__schema`, `__type`).
 
 ## Error codes

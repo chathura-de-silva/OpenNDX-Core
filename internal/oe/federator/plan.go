@@ -56,12 +56,23 @@ type providerArgument struct {
 	name  string
 	typ   *ast.Type
 	value any
+	// encoded is value as JSON, so that a literal and a variable with the same
+	// value compare equal.
+	encoded string
+}
+
+// providerRead is a provider field read for a consumer field.
+type providerRead struct {
+	field *operation.Field
+	path  string
 }
 
 // elementScope is the provider list whose items the fields inside a consumer list
 // field are read from.
 type elementScope struct {
-	fetch *fetch
+	// reads collects the provider fields the items read, for the fetch that
+	// serves the list.
+	reads *[]providerRead
 	// declared is the list's providerField: its items' fields are declared
 	// relative to it, or by their last path segment.
 	declared string
@@ -70,8 +81,8 @@ type elementScope struct {
 }
 
 // buildPlan plans the provider operations for op. Each argument mapping is
-// attached only at its target path, with the value bound from the consumer
-// field that carries it or one of its ancestors.
+// attached only at its target path, for the provider fields read below the
+// consumer field that carries it.
 func buildPlan(op *operation.Operation, mappings []*graphql.ParsedArgMapping) (*Plan, error) {
 	p := &planner{
 		bindings: op.BindArguments(mappings),
@@ -147,22 +158,32 @@ func (p *planner) field(field *operation.Field, scope *elementScope) error {
 	case scope != nil && info != nil && (isList || len(field.Selections) == 0):
 		requested := scope.requested + "." + relativePath(info.ProviderField, scope.declared)
 		if isList && len(field.Selections) > 0 {
-			return p.fields(field.Selections, &elementScope{fetch: scope.fetch, declared: info.ProviderField, requested: requested})
+			return p.fields(field.Selections, &elementScope{reads: scope.reads, declared: info.ProviderField, requested: requested})
 		}
-		scope.fetch.addField(requested)
+		*scope.reads = append(*scope.reads, providerRead{field: field, path: requested})
 		return nil
 
 	case scope == nil && info != nil && (isList || len(field.Selections) == 0):
-		f, err := p.fetchFor(field)
+		var reads []providerRead
+		if isList && len(field.Selections) > 0 {
+			// One fetch serves the whole list, and its items' fields carry
+			// arguments for it too, so they are read before the fetch is chosen.
+			scope := &elementScope{reads: &reads, declared: info.ProviderField, requested: info.ProviderField}
+			if err := p.fields(field.Selections, scope); err != nil {
+				return err
+			}
+		} else {
+			reads = []providerRead{{field: field, path: info.ProviderField}}
+		}
+		f, err := p.fetchFor(field, reads)
 		if err != nil {
 			return err
 		}
 		p.plan.sources[field] = f
 		f.consumerFields = append(f.consumerFields, field)
-		if isList && len(field.Selections) > 0 {
-			return p.fields(field.Selections, &elementScope{fetch: f, declared: info.ProviderField, requested: info.ProviderField})
+		for _, read := range reads {
+			f.addField(read.path)
 		}
-		f.addField(info.ProviderField)
 		return nil
 
 	case isList && len(field.Selections) > 0:
@@ -177,11 +198,11 @@ func (p *planner) field(field *operation.Field, scope *elementScope) error {
 	}
 }
 
-// fetchFor returns the fetch that serves field: the one for its schema with the
-// same mapped arguments, created on first use.
-func (p *planner) fetchFor(field *operation.Field) (*fetch, error) {
+// fetchFor returns the fetch that serves field, which makes reads: the one for
+// its schema with the same mapped arguments, created on first use.
+func (p *planner) fetchFor(field *operation.Field, reads []providerRead) (*fetch, error) {
 	info := field.SourceInfo
-	args, err := p.arguments(field)
+	args, err := p.arguments(field, reads)
 	if err != nil {
 		return nil, err
 	}
@@ -189,11 +210,7 @@ func (p *planner) fetchFor(field *operation.Field) (*fetch, error) {
 	var key strings.Builder
 	key.WriteString(info.SchemaID)
 	for _, arg := range args {
-		value, err := json.Marshal(arg.value)
-		if err != nil {
-			return nil, fmt.Errorf("argument %s of %s: %w", arg.name, arg.path, err)
-		}
-		key.WriteString("\x00" + arg.path + "\x00" + arg.name + "\x00" + arg.typ.String() + "\x00" + string(value))
+		key.WriteString("\x00" + arg.path + "\x00" + arg.name + "\x00" + arg.typ.String() + "\x00" + arg.encoded)
 	}
 	if f, ok := p.byKey[key.String()]; ok {
 		return f, nil
@@ -210,36 +227,57 @@ func (p *planner) fetchFor(field *operation.Field) (*fetch, error) {
 	return f, nil
 }
 
-// arguments returns the mapped arguments for the provider field that serves
-// field: the bindings for its schema, carried by field or an
-// ancestor, whose target path leads to the provider field. The first binding
-// for each target path and argument wins; the result is sorted.
-func (p *planner) arguments(field *operation.Field) ([]providerArgument, error) {
-	info := field.SourceInfo
-	seen := map[[2]string]bool{}
+// arguments returns the mapped arguments of the fetch that serves field, which
+// makes reads. Each read takes the bindings for the fetch's schema that are
+// carried by its consumer field or an ancestor and whose target path leads to
+// the provider field it reads; the first binding for each target path and
+// argument wins. One provider query sends one value for each argument, so
+// every read below a target path must take the same value for it: a read that
+// takes another value, or none, is an error. Only the items of a list make
+// more than one read. The result is sorted.
+func (p *planner) arguments(field *operation.Field, reads []providerRead) ([]providerArgument, error) {
+	type target struct{ path, name string }
+	taken := make([]map[target]providerArgument, len(reads))
 	var args []providerArgument
-	for _, binding := range p.bindings {
-		mapping := binding.Mapping
-		if mapping.SchemaID != info.SchemaID ||
-			!isPathPrefix(info.ProviderField, mapping.TargetPath) ||
-			!hasPrefix(field.Path, binding.Field.Path) {
-			continue
-		}
-		id := [2]string{mapping.TargetPath, mapping.TargetArgument}
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-
-		typ := mapping.TargetType
-		if typ == nil {
-			var err error
-			if typ, err = consumerArgType(binding); err != nil {
+	takenBy := map[target]providerRead{}
+	for i, read := range reads {
+		taken[i] = map[target]providerArgument{}
+		for _, binding := range p.bindings {
+			mapping := binding.Mapping
+			if mapping.SchemaID != field.SourceInfo.SchemaID ||
+				!isPathPrefix(read.path, mapping.TargetPath) ||
+				!hasPrefix(read.field.Path, binding.Field.Path) {
+				continue
+			}
+			id := target{mapping.TargetPath, mapping.TargetArgument}
+			if _, ok := taken[i][id]; ok {
+				continue
+			}
+			arg, err := newProviderArgument(binding)
+			if err != nil {
 				return nil, err
 			}
+			taken[i][id] = arg
+			if _, ok := takenBy[id]; !ok {
+				takenBy[id] = read
+				args = append(args, arg)
+			}
 		}
-		args = append(args, providerArgument{path: mapping.TargetPath, name: mapping.TargetArgument, typ: typ, value: binding.Value})
 	}
+
+	for _, arg := range args {
+		id := target{arg.path, arg.name}
+		for i, read := range reads {
+			if !isPathPrefix(read.path, arg.path) {
+				continue
+			}
+			if other, ok := taken[i][id]; !ok || other.encoded != arg.encoded {
+				return nil, fmt.Errorf("%s and %s need different values of the provider argument %s(%s:), but one provider query reads the items of list field %s",
+					strings.Join(takenBy[id].field.Path, "."), strings.Join(read.field.Path, "."), arg.path, arg.name, strings.Join(field.Path, "."))
+			}
+		}
+	}
+
 	sort.Slice(args, func(i, j int) bool {
 		if args[i].path != args[j].path {
 			return args[i].path < args[j].path
@@ -247,6 +285,22 @@ func (p *planner) arguments(field *operation.Field) ([]providerArgument, error) 
 		return args[i].name < args[j].name
 	})
 	return args, nil
+}
+
+// newProviderArgument returns the provider argument binding maps its value to.
+func newProviderArgument(binding operation.ArgumentBinding) (providerArgument, error) {
+	mapping := binding.Mapping
+	encoded, err := json.Marshal(binding.Value)
+	if err != nil {
+		return providerArgument{}, fmt.Errorf("argument %s of %s: %w", mapping.TargetArgument, mapping.TargetPath, err)
+	}
+	typ := mapping.TargetType
+	if typ == nil {
+		if typ, err = consumerArgType(binding); err != nil {
+			return providerArgument{}, err
+		}
+	}
+	return providerArgument{path: mapping.TargetPath, name: mapping.TargetArgument, typ: typ, value: binding.Value, encoded: string(encoded)}, nil
 }
 
 // consumerArgType returns the type to declare for a mapping without a

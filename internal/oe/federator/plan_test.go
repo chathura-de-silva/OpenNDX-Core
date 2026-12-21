@@ -20,6 +20,8 @@ import (
 const planTestSchema = `
 enum Lang { EN SI }
 
+enum PaymentStatus { PAID DUE }
+
 type Query {
 	personInfo(nic: String!, lang: Lang, year: Int, filter: Filter): PersonInfo
 	ownerOf(nic: String!): PersonInfo
@@ -47,6 +49,17 @@ type Vehicle {
 	regNo: String! @sourceInfo(schemaId: "vehicle-registry-v1", providerField: "vehicle.list.data.registrationNumber")
 	make: String @sourceInfo(schemaId: "vehicle-registry-v1", providerField: "make")
 	owner: Owner
+	fines(year: Int): [Fine!] @sourceInfo(schemaId: "vehicle-registry-v1", providerField: "vehicle.list.data.fines")
+	fineCount: Int @sourceInfo(schemaId: "vehicle-registry-v1", providerField: "vehicle.list.data.fines.count")
+}
+
+type Fine {
+	amount: Int @sourceInfo(schemaId: "vehicle-registry-v1", providerField: "vehicle.list.data.fines.amount")
+	payments(status: PaymentStatus): [Payment!] @sourceInfo(schemaId: "vehicle-registry-v1", providerField: "vehicle.list.data.fines.payments")
+}
+
+type Payment {
+	paid: Int @sourceInfo(schemaId: "vehicle-registry-v1", providerField: "vehicle.list.data.fines.payments.paid")
 }
 
 type Owner {
@@ -68,6 +81,8 @@ var planTestMappings = []*graphql.ArgMapping{
 	{SchemaID: "identity-registry-v1", Source: "Query.required(nic:)", Target: "required(nic:)"},
 	{SchemaID: "vehicle-registry-v1", Source: "Query.ownerOf(nic:)", Target: "vehicle.list(ownerNic:)"},
 	{SchemaID: "vehicle-registry-v1", Source: "PersonInfo.ownedVehicles(since:)", Target: "vehicle.list(since:)"},
+	{SchemaID: "vehicle-registry-v1", Source: "Vehicle.fines(year:)", Target: "vehicle.list.data.fines(year:)"},
+	{SchemaID: "vehicle-registry-v1", Source: "Fine.payments(status:)", Target: "vehicle.list.data.fines.payments(status:)"},
 }
 
 // planFor normalizes and plans query against planTestSchema.
@@ -79,6 +94,14 @@ func planFor(t *testing.T, query string, variables map[string]any) (*operation.O
 // planWith is planFor with mappings in place of planTestMappings.
 func planWith(t *testing.T, query string, variables map[string]any, mappings []*graphql.ArgMapping) (*operation.Operation, *Plan) {
 	t.Helper()
+	op, p, err := tryPlan(t, query, variables, mappings)
+	require.NoError(t, err)
+	return op, p
+}
+
+// tryPlan is planWith that returns the planning error instead of failing the test.
+func tryPlan(t *testing.T, query string, variables map[string]any, mappings []*graphql.ArgMapping) (*operation.Operation, *Plan, error) {
+	t.Helper()
 	compiled, err := schema.Compile(planTestSchema, mappings)
 	require.NoError(t, err)
 	doc, err := parser.ParseQuery(&ast.Source{Input: query})
@@ -87,8 +110,7 @@ func planWith(t *testing.T, query string, variables map[string]any, mappings []*
 	op, err := operation.Build(compiled, doc, "", variables)
 	require.NoError(t, err)
 	p, err := buildPlan(op, compiled.ArgMappings())
-	require.NoError(t, err)
-	return op, p
+	return op, p, err
 }
 
 // compact joins a printed query onto one line.
@@ -194,6 +216,73 @@ func TestBuildPlan(t *testing.T) {
 				compact(p.fetches[i].query))
 			assert.Equal(t, want, p.fetches[i].variables)
 		}
+	})
+
+	t.Run("sends an argument mapped inside a list's items with the list's fetch", func(t *testing.T) {
+		_, p := planFor(t, `{ personInfo(nic: "1") { ownedVehicles(since: 2020) { regNo fines(year: 2024) { amount } } } }`, nil)
+
+		require.Len(t, p.fetches, 1)
+		assert.Equal(t, `query Queryvehicle_registry_v1 ($ownerNic: String!, $since: Int!, $year: Int!) { vehicle { list(ownerNic: $ownerNic, since: $since) { data { registrationNumber fines(year: $year) { amount } } } } }`,
+			compact(p.fetches[0].query))
+		assert.Equal(t, map[string]any{"ownerNic": "1", "since": int64(2020), "year": int64(2024)}, p.fetches[0].variables)
+	})
+
+	t.Run("sends arguments mapped inside the items of nested lists", func(t *testing.T) {
+		_, p := planFor(t, `{ personInfo(nic: "1") { ownedVehicles { fines(year: 2024) { amount payments(status: PAID) { paid } } } } }`, nil)
+
+		require.Len(t, p.fetches, 1)
+		assert.Equal(t, `query Queryvehicle_registry_v1 ($ownerNic: String!, $year: Int!, $status: PaymentStatus!) { vehicle { list(ownerNic: $ownerNic) { data { fines(year: $year) { amount payments(status: $status) { paid } } } } } }`,
+			compact(p.fetches[0].query))
+		assert.Equal(t, map[string]any{"ownerNic": "1", "year": int64(2024), "status": "PAID"}, p.fetches[0].variables)
+	})
+
+	t.Run("sends an argument carried above a list to a field inside its items", func(t *testing.T) {
+		_, p := planWith(t, `{ personInfo(nic: "1", year: 2024) { ownedVehicles { regNo fines { amount } } } }`, nil, []*graphql.ArgMapping{
+			{SchemaID: "vehicle-registry-v1", Source: "Query.personInfo(year:)", Target: "vehicle.list.data.fines(year:)"},
+		})
+
+		require.Len(t, p.fetches, 1)
+		assert.Equal(t, `query Queryvehicle_registry_v1 ($year: Int!) { vehicle { list { data { registrationNumber fines(year: $year) { amount } } } } }`,
+			compact(p.fetches[0].query))
+		assert.Equal(t, map[string]any{"year": int64(2024)}, p.fetches[0].variables)
+	})
+
+	t.Run("shares a list's fetch between items that map the same value", func(t *testing.T) {
+		_, p := planFor(t, `query ($year: Int) { personInfo(nic: "1") { ownedVehicles { a: fines(year: 2024) { amount } b: fines(year: $year) { amount } } } }`,
+			map[string]any{"year": float64(2024)})
+
+		require.Len(t, p.fetches, 1, "a literal and a variable with the same value are one value")
+		assert.Equal(t, `query Queryvehicle_registry_v1 ($ownerNic: String!, $year: Int!) { vehicle { list(ownerNic: $ownerNic) { data { fines(year: $year) { amount } } } } }`,
+			compact(p.fetches[0].query))
+	})
+
+	t.Run("splits fetches when list aliases map different values inside their items", func(t *testing.T) {
+		_, p := planFor(t, `{ personInfo(nic: "1") { a: ownedVehicles { fines(year: 2024) { amount } } b: ownedVehicles { fines(year: 2023) { amount } } } }`, nil)
+
+		require.Len(t, p.fetches, 2)
+		assert.Equal(t, int64(2024), p.fetches[0].variables["year"])
+		assert.Equal(t, int64(2023), p.fetches[1].variables["year"])
+	})
+
+	t.Run("rejects items that map different values to one provider argument", func(t *testing.T) {
+		_, _, err := tryPlan(t, `{ personInfo(nic: "1") { ownedVehicles { a: fines(year: 2024) { amount } b: fines(year: 2023) { amount } } } }`, nil, planTestMappings)
+
+		assert.EqualError(t, err, "personInfo.ownedVehicles.a.amount and personInfo.ownedVehicles.b.amount need different values of the provider argument "+
+			"vehicle.list.data.fines(year:), but one provider query reads the items of list field personInfo.ownedVehicles")
+	})
+
+	t.Run("rejects nested items that map different values to one provider argument", func(t *testing.T) {
+		_, _, err := tryPlan(t, `{ personInfo(nic: "1") { ownedVehicles { fines(year: 2024) { a: payments(status: PAID) { paid } b: payments(status: DUE) { paid } } } } }`, nil, planTestMappings)
+
+		assert.EqualError(t, err, "personInfo.ownedVehicles.fines.a.paid and personInfo.ownedVehicles.fines.b.paid need different values of the provider argument "+
+			"vehicle.list.data.fines.payments(status:), but one provider query reads the items of list field personInfo.ownedVehicles")
+	})
+
+	t.Run("rejects an item field below a mapped target that doesn't carry the argument", func(t *testing.T) {
+		_, _, err := tryPlan(t, `{ personInfo(nic: "1") { ownedVehicles { fines(year: 2024) { amount } fineCount } } }`, nil, planTestMappings)
+
+		assert.EqualError(t, err, "personInfo.ownedVehicles.fines.amount and personInfo.ownedVehicles.fineCount need different values of the provider argument "+
+			"vehicle.list.data.fines(year:), but one provider query reads the items of list field personInfo.ownedVehicles")
 	})
 
 	t.Run("suffixes a variable whose name is already taken", func(t *testing.T) {
