@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -466,6 +467,30 @@ func TestClient_RevokeAccessGrant_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, GrantStatusRevoked, grant.Status)
 	assert.Equal(t, "client-1", grant.ApplicationID)
+}
+
+func TestClient_ReplaceAccessGrants_Success(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPut, r.Method)
+		assert.Equal(t, "/api/v1/policy/applications/client%2F1/grants", r.URL.EscapedPath())
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.JSONEq(t, `{"records":[{"fieldName":"person.name","schemaId":"sch_1"}],"grantDuration":"365d"}`, string(body))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"records":[{"id":"g-1","schemaId":"sch_1","fieldName":"person.name","applicationId":"client/1","status":"active"}]}`))
+	}))
+	defer server.Close()
+
+	service := NewClient(server.URL)
+
+	resp, err := service.ReplaceAccessGrants(context.Background(), "client/1", AccessGrantReplaceRequest{
+		Records:       []SelectedFieldRecord{{FieldName: "person.name", SchemaID: "sch_1"}},
+		GrantDuration: GrantDurationTypeOneYear,
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Records, 1)
+	assert.Equal(t, "g-1", resp.Records[0].ID)
 }
 
 func TestClient_ListAccessGrants_Filters(t *testing.T) {

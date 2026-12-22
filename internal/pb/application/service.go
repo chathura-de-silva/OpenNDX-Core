@@ -249,8 +249,11 @@ func (s *Service) UpdateApplication(ctx context.Context, applicationID string, r
 	return response, nil
 }
 
-// UpdateApplicationPolicy replaces an existing application's allow-list in the PDP and
-// persists the resulting selected fields on the application record.
+// UpdateApplicationPolicy replaces an existing application's allow-list: the
+// PDP grants or renews each selected field and revokes the application's
+// other plain grants, and the application record stores the new selected
+// fields. Consent bypass grants are left alone. An empty list revokes all of
+// the application's plain grants.
 func (s *Service) UpdateApplicationPolicy(ctx context.Context, applicationID string, req *UpdateApplicationPolicyRequest) (*ApplicationResponse, error) {
 	var application Application
 	if err := s.db.WithContext(ctx).First(&application, "application_id = ?", applicationID).Error; err != nil {
@@ -266,13 +269,12 @@ func (s *Service) UpdateApplicationPolicy(ctx context.Context, applicationID str
 		grantDuration = *req.GrantDuration
 	}
 
-	policyReq := policy.AccessGrantCreateRequest{
-		ApplicationID: *application.IdpClientID,
+	replaceReq := policy.AccessGrantReplaceRequest{
 		Records:       req.SelectedFields,
 		GrantDuration: grantDuration,
 	}
 
-	if _, err := s.policyService.CreateAccessGrants(ctx, policyReq); err != nil {
+	if _, err := s.policyService.ReplaceAccessGrants(ctx, *application.IdpClientID, replaceReq); err != nil {
 		return nil, fmt.Errorf("failed to update allow list: %w", err)
 	}
 

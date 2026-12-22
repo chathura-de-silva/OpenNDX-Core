@@ -18,6 +18,7 @@ import (
 	"github.com/openndx/openndx/internal/pb/kernel"
 	"github.com/openndx/openndx/internal/pb/policy"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -424,9 +425,11 @@ func TestApplicationService_UpdateApplicationPolicy(t *testing.T) {
 		db, mock, cleanup := dbtest.SetupMockDB(t)
 		defer cleanup()
 
-		var capturedAllowList policy.AccessGrantCreateRequest
+		var capturedAllowList policy.AccessGrantReplaceRequest
+		var capturedRequest string
 		mockTransport := &MockRoundTripper{
 			RoundTripFunc: func(req *http.Request) (*http.Response, error) {
+				capturedRequest = req.Method + " " + req.URL.Path
 				if req.Body != nil {
 					body, _ := io.ReadAll(req.Body)
 					_ = json.Unmarshal(body, &capturedAllowList)
@@ -466,8 +469,8 @@ func TestApplicationService_UpdateApplicationPolicy(t *testing.T) {
 			assert.Equal(t, req.SelectedFields, []policy.SelectedFieldRecord(result.SelectedFields))
 		}
 
-		// The allow-list is keyed by the IdP client_id, not the portal application ID.
-		assert.Equal(t, clientID, capturedAllowList.ApplicationID)
+		// The PDP replaces the grants of the IdP client_id, not the portal application ID.
+		assert.Equal(t, "PUT /api/v1/policy/applications/"+clientID+"/grants", capturedRequest)
 		// GrantDuration defaults to one month when the request omits it.
 		assert.Equal(t, policy.GrantDurationTypeOneMonth, capturedAllowList.GrantDuration)
 
@@ -478,7 +481,7 @@ func TestApplicationService_UpdateApplicationPolicy(t *testing.T) {
 		db, mock, cleanup := dbtest.SetupMockDB(t)
 		defer cleanup()
 
-		var capturedAllowList policy.AccessGrantCreateRequest
+		var capturedAllowList policy.AccessGrantReplaceRequest
 		mockTransport := &MockRoundTripper{
 			RoundTripFunc: func(req *http.Request) (*http.Response, error) {
 				if req.Body != nil {
@@ -520,6 +523,43 @@ func TestApplicationService_UpdateApplicationPolicy(t *testing.T) {
 		assert.NotNil(t, result)
 		assert.Equal(t, policy.GrantDurationTypeOneYear, capturedAllowList.GrantDuration)
 
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("UpdateApplicationPolicy_EmptyListRevokesAll", func(t *testing.T) {
+		db, mock, cleanup := dbtest.SetupMockDB(t)
+		defer cleanup()
+
+		var capturedBody string
+		mockTransport := &MockRoundTripper{
+			RoundTripFunc: func(req *http.Request) (*http.Response, error) {
+				body, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				capturedBody = string(body)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(bytes.NewBufferString(`{"records": []}`)),
+					Header:     make(http.Header),
+				}, nil
+			},
+		}
+		pdpService := policy.NewClient("http://mock-pdp")
+		pdpService.HTTPClient = &http.Client{Transport: mockTransport}
+		service := NewService(db, pdpService, &idptest.Mock{})
+
+		mock.ExpectQuery(`SELECT .*`).
+			WillReturnRows(sqlmock.NewRows([]string{"application_id", "application_name", "member_id", "version", "idp_client_id"}).
+				AddRow("app_123", "Test Application", "member-123", "v1", "idp-client-123"))
+		mock.ExpectExec(`UPDATE "applications"`).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+
+		result, err := service.UpdateApplicationPolicy(context.Background(), "app_123",
+			&UpdateApplicationPolicyRequest{SelectedFields: []policy.SelectedFieldRecord{}})
+
+		require.NoError(t, err)
+		assert.Empty(t, result.SelectedFields)
+		// An empty list, not null: the PDP rejects null and revokes every plain grant for [].
+		assert.JSONEq(t, `{"records":[],"grantDuration":"30d"}`, capturedBody)
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 

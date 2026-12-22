@@ -285,6 +285,18 @@ func (h *Handler) UpdateApplicationPolicy(w http.ResponseWriter, r *http.Request
 		utils.RespondWithError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
+	// An empty list revokes all access, so a body that leaves the list out
+	// must not be read as one.
+	if req.SelectedFields == nil {
+		utils.RespondWithError(w, http.StatusBadRequest, "selectedFields is required")
+		return
+	}
+	for _, field := range req.SelectedFields {
+		if field.SchemaID == "" || field.FieldName == "" {
+			utils.RespondWithError(w, http.StatusBadRequest, "every selected field needs a schemaId and a fieldName")
+			return
+		}
+	}
 
 	application, err := h.service.UpdateApplicationPolicy(r.Context(), applicationId, &req)
 	if err != nil {

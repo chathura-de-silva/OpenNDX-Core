@@ -21,6 +21,7 @@ import (
 	"github.com/openndx/openndx/internal/pb/policy"
 	"github.com/openndx/openndx/internal/pb/schema"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -401,6 +402,33 @@ func TestApplicationPolicyEndpoint(t *testing.T) {
 		testHandler.handler.UpdateApplicationPolicy(w, httpReq)
 
 		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("PUT /api/v1/applications/:id/policy - Selected fields", func(t *testing.T) {
+		db := setupSQLiteTestDB(t)
+		handler := newTestHandlerWithWorkingPDP(t, db, http.StatusOK, `{"records": []}`)
+		memberID := createTestMember(t, db, fmt.Sprintf("policy-fields-%d@example.com", uniqueID()))
+		applicationID := createTestApplicationWithClientID(t, db, memberID, "idp-client-abc")
+
+		put := func(body string) *httptest.ResponseRecorder {
+			httpReq := callertest.NewAdminRequest(http.MethodPut, fmt.Sprintf("/api/v1/applications/%s/policy", applicationID), bytes.NewBufferString(body))
+			httpReq.Header.Set("Content-Type", "application/json")
+			httpReq.SetPathValue("applicationId", applicationID)
+			w := httptest.NewRecorder()
+			handler.UpdateApplicationPolicy(w, httpReq)
+			return w
+		}
+
+		// Leaving the list out must not read as an empty list, which revokes all access.
+		assert.Equal(t, http.StatusBadRequest, put(`{}`).Code)
+		assert.Equal(t, http.StatusBadRequest, put(`{"selectedFields":null}`).Code)
+		assert.Equal(t, http.StatusBadRequest, put(`{"selectedFields":[{"fieldName":"email"}]}`).Code)
+
+		w := put(`{"selectedFields":[]}`)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var response ApplicationResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		assert.Empty(t, response.SelectedFields)
 	})
 }
 

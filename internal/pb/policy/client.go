@@ -124,6 +124,21 @@ func (c *Client) CreateAccessGrants(ctx context.Context, request AccessGrantCrea
 	return &response, nil
 }
 
+// ReplaceAccessGrants sets an application's plain grants in the PDP to
+// exactly the requested fields, revoking the rest. applicationID is the
+// application's IdP client_id.
+func (c *Client) ReplaceAccessGrants(ctx context.Context, applicationID string, request AccessGrantReplaceRequest) (*AccessGrantListResponse, error) {
+	path := "/api/v1/policy/applications/" + url.PathEscape(applicationID) + "/grants"
+
+	var response AccessGrantListResponse
+	if err := c.doRequest(ctx, http.MethodPut, path, request, http.StatusOK, &response); err != nil {
+		return nil, err
+	}
+
+	slog.InfoContext(ctx, "Successfully replaced access grants in PDP", "applicationId", applicationID, "grants", len(response.Records))
+	return &response, nil
+}
+
 // ListAccessGrants lists the PDP's access grants that match the filter.
 func (c *Client) ListAccessGrants(ctx context.Context, filter AccessGrantFilter) (*AccessGrantListResponse, error) {
 	query := url.Values{}

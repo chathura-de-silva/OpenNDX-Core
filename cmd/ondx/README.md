@@ -130,7 +130,7 @@ Every command that logs in or calls the Portal Backend accepts `--profile`, `--c
 
 ### `ondx policy update`
 
-`--app-id` and one or more `--field schemaId:fieldName`, optionally `--grant-duration 30d` or `365d`. Pass every field the saved policy should contain, including ones it already has: the Portal Backend replaces its stored list. Leaving a field out does not currently revoke its existing grant in the Policy Decision Point.
+`--app-id` and one or more `--field schemaId:fieldName`, optionally `--grant-duration 30d` or `365d`. Pass every field the saved policy should contain, including ones it already has: the Portal Backend replaces the application's allow-list, and the Policy Decision Point revokes its grant for each field you leave out. Consent bypass grants are kept.
 
 ## Configuration
 

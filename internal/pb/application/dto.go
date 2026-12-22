@@ -51,9 +51,11 @@ type UpdateApplicationRequest struct {
 }
 
 // UpdateApplicationPolicyRequest replaces an existing application's allow-list (its
-// requested schema fields and their PDP grant duration).
+// requested schema fields and their PDP grant duration). SelectedFields is
+// nil when the body leaves it out, which the handler rejects; an empty list
+// revokes all of the application's plain grants.
 type UpdateApplicationPolicyRequest struct {
-	SelectedFields []policy.SelectedFieldRecord `json:"selectedFields" validate:"required,min=1"`
+	SelectedFields []policy.SelectedFieldRecord `json:"selectedFields"`
 	GrantDuration  *policy.GrantDurationType    `json:"grantDuration,omitempty" validate:"omitempty,grant_duration_type_enum"`
 }
 

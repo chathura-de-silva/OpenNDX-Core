@@ -125,6 +125,15 @@ type AccessGrantCreateRequest struct {
 	LegalBasis    string                `json:"legalBasis,omitempty"`
 }
 
+// AccessGrantReplaceRequest sets one application's plain grants to exactly
+// Records, each for GrantDuration; the PDP revokes its other plain grants and
+// keeps its consent bypass grants. An empty Records revokes every plain
+// grant. A nil Records is sent as null, which the PDP rejects.
+type AccessGrantReplaceRequest struct {
+	Records       []SelectedFieldRecord `json:"records"`
+	GrantDuration GrantDurationType     `json:"grantDuration"`
+}
+
 // Access grant statuses
 const (
 	GrantStatusActive  = "active"

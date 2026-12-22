@@ -703,11 +703,14 @@ paths:
     put:
       summary: Update application policy
       description: |
-        Replaces the application's selected fields, and grants it access to
-        each of them in the PDP for `grantDuration` (default `30d`),
-        renewing the grants it already holds. A field left out keeps its PDP
-        grant until the grant expires or is revoked with
-        `DELETE /api/v1/schemas/{schemaId}/field-policies/{id}/allowlist/{applicationId}`.
+        Replaces the application's allow-list. The application keeps or gains
+        access to exactly the selected fields: the PDP grants each of them
+        for `grantDuration` (default `30d`), renewing the grants it already
+        holds, and revokes the application's grant for every field left out.
+        The application's consent bypass grants are left alone. An empty
+        `selectedFields` revokes all of its grants except consent bypass
+        grants. The application's stored selected fields are replaced with
+        the list sent.
         Field/policy updates go through this endpoint rather than the general
         application update endpoint.
       operationId: updateApplicationPolicy
@@ -1610,8 +1613,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SelectedFieldRecord'
-          minItems: 1
-          description: Replaces the application's selected fields
+          description: |
+            The fields the application may read, replacing its allow-list. An
+            empty list revokes all of its grants except consent bypass
+            grants. Leaving the property out, or sending null, or a field
+            without a schemaId or fieldName, fails with 400.
         grantDuration:
           $ref: '#/components/schemas/GrantDurationType'
 
