@@ -240,9 +240,11 @@ func (p *planner) arguments(field *operation.Field, reads []providerRead) ([]pro
 	taken := make([]map[target]providerArgument, len(reads))
 	var args []providerArgument
 	takenBy := map[target]providerRead{}
+
+	bound := make([]*providerArgument, len(p.bindings))
 	for i, read := range reads {
 		taken[i] = map[target]providerArgument{}
-		for _, binding := range p.bindings {
+		for b, binding := range p.bindings {
 			mapping := binding.Mapping
 			if mapping.SchemaID != field.SourceInfo.SchemaID ||
 				!isPathPrefix(read.path, mapping.TargetPath) ||
@@ -253,10 +255,14 @@ func (p *planner) arguments(field *operation.Field, reads []providerRead) ([]pro
 			if _, ok := taken[i][id]; ok {
 				continue
 			}
-			arg, err := newProviderArgument(binding)
-			if err != nil {
-				return nil, err
+			if bound[b] == nil {
+				arg, err := newProviderArgument(binding)
+				if err != nil {
+					return nil, err
+				}
+				bound[b] = &arg
 			}
+			arg := *bound[b]
 			taken[i][id] = arg
 			if _, ok := takenBy[id]; !ok {
 				takenBy[id] = read
