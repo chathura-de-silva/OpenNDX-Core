@@ -250,10 +250,15 @@ func (s *Service) UpdateApplication(ctx context.Context, applicationID string, r
 }
 
 // UpdateApplicationPolicy replaces an existing application's allow-list: the
-// PDP grants or renews each selected field and revokes the application's
-// other plain grants, and the application record stores the new selected
-// fields. Consent bypass grants are left alone. An empty list revokes all of
-// the application's plain grants.
+// application record stores the new selected fields, and the PDP grants or
+// renews each of them and revokes the application's other plain grants.
+// Consent bypass grants are left alone. An empty list revokes all of the
+// application's plain grants.
+//
+// The two writes are a saga. The record is written first because restoring
+// it undoes the write exactly, while a PDP replace can't be undone: a revoked
+// grant comes back as a new grant with a new expiry. If the PDP call fails,
+// the record's previous selected fields are restored.
 func (s *Service) UpdateApplicationPolicy(ctx context.Context, applicationID string, req *UpdateApplicationPolicyRequest) (*ApplicationResponse, error) {
 	var application Application
 	if err := s.db.WithContext(ctx).First(&application, "application_id = ?", applicationID).Error; err != nil {
@@ -269,18 +274,36 @@ func (s *Service) UpdateApplicationPolicy(ctx context.Context, applicationID str
 		grantDuration = *req.GrantDuration
 	}
 
+	// Step 1: store the new selected fields. Only the column this saga owns
+	// is written, so restoring it can't undo another change to the record.
+	previousFields := application.SelectedFields
+	selectedFields := SelectedFieldRecords(req.SelectedFields)
+	if err := s.db.WithContext(ctx).Model(&application).Update("selected_fields", selectedFields).Error; err != nil {
+		return nil, fmt.Errorf("failed to persist updated selected fields: %w", err)
+	}
+
+	// Step 2: replace the application's grants in the PDP. A disconnect must
+	// not cut this call short: the PDP may still commit, and the restore
+	// below would then hide the change. The PDP client's timeout still
+	// bounds the call. A call that times out after the PDP committed leaves
+	// the record showing the previous fields; repeating the request, which
+	// is idempotent, brings the two back in step.
 	replaceReq := policy.AccessGrantReplaceRequest{
 		Records:       req.SelectedFields,
 		GrantDuration: grantDuration,
 	}
-
-	if _, err := s.policyService.ReplaceAccessGrants(ctx, *application.IdpClientID, replaceReq); err != nil {
+	if _, err := s.policyService.ReplaceAccessGrants(context.WithoutCancel(ctx), *application.IdpClientID, replaceReq); err != nil {
+		compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), compensationTimeout)
+		defer cancel()
+		if restoreErr := s.db.WithContext(compCtx).Model(&application).Update("selected_fields", previousFields).Error; restoreErr != nil {
+			slog.ErrorContext(compCtx, "Failed to compensate application policy update",
+				"applicationID", application.ApplicationID,
+				"originalError", err,
+				"compensationError", restoreErr)
+			return nil, fmt.Errorf("failed to update allow list: %w, and failed to restore selected fields: %w", err, restoreErr)
+		}
+		slog.InfoContext(compCtx, "Successfully compensated application policy update", "applicationID", application.ApplicationID)
 		return nil, fmt.Errorf("failed to update allow list: %w", err)
-	}
-
-	application.SelectedFields = SelectedFieldRecords(req.SelectedFields)
-	if err := s.db.WithContext(ctx).Save(&application).Error; err != nil {
-		return nil, fmt.Errorf("failed to persist updated selected fields: %w", err)
 	}
 
 	response := &ApplicationResponse{

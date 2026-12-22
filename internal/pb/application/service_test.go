@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -617,7 +619,74 @@ func TestApplicationService_UpdateApplicationPolicy(t *testing.T) {
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 
-	t.Run("UpdateApplicationPolicy_PDPFailure_NoDBWrite", func(t *testing.T) {
+	t.Run("UpdateApplicationPolicy_PDPFailure_RestoresSelectedFields", func(t *testing.T) {
+		db := setupSQLiteTestDB(t)
+		memberID := createTestMember(t, db, fmt.Sprintf("policy-restore-%d@example.com", uniqueID()))
+		applicationID := createTestApplicationWithClientID(t, db, memberID, "idp-client-123")
+		stored := func() SelectedFieldRecords {
+			var application Application
+			require.NoError(t, db.First(&application, "application_id = ?", applicationID).Error)
+			return application.SelectedFields
+		}
+		previous := stored()
+		newFields := []policy.SelectedFieldRecord{{FieldName: "email", SchemaID: "schema-123"}}
+
+		var storedDuringPDPCall SelectedFieldRecords
+		mockTransport := &MockRoundTripper{
+			RoundTripFunc: func(req *http.Request) (*http.Response, error) {
+				storedDuringPDPCall = stored()
+				return &http.Response{
+					StatusCode: http.StatusInternalServerError,
+					Body:       io.NopCloser(bytes.NewBufferString(`{"error": "pdp error"}`)),
+					Header:     make(http.Header),
+				}, nil
+			},
+		}
+		pdpService := policy.NewClient("http://mock-pdp")
+		pdpService.HTTPClient = &http.Client{Transport: mockTransport}
+		service := NewService(db, pdpService, &idptest.Mock{})
+
+		result, err := service.UpdateApplicationPolicy(context.Background(), applicationID,
+			&UpdateApplicationPolicyRequest{SelectedFields: newFields})
+
+		require.Error(t, err)
+		assert.Nil(t, result)
+		assert.Contains(t, err.Error(), "failed to update allow list")
+		// The record is written before the PDP call, and restored after it fails.
+		assert.Equal(t, SelectedFieldRecords(newFields), storedDuringPDPCall)
+		assert.Equal(t, previous, stored())
+	})
+
+	t.Run("UpdateApplicationPolicy_DBFailure_NoPDPCall", func(t *testing.T) {
+		db, mock, cleanup := dbtest.SetupMockDB(t)
+		defer cleanup()
+
+		mockTransport := &MockRoundTripper{
+			RoundTripFunc: func(req *http.Request) (*http.Response, error) {
+				t.Errorf("unexpected PDP call: %s %s", req.Method, req.URL.Path)
+				return nil, errors.New("unexpected PDP call")
+			},
+		}
+		pdpService := policy.NewClient("http://mock-pdp")
+		pdpService.HTTPClient = &http.Client{Transport: mockTransport}
+		service := NewService(db, pdpService, &idptest.Mock{})
+
+		mock.ExpectQuery(`SELECT .*`).
+			WillReturnRows(sqlmock.NewRows([]string{"application_id", "application_name", "member_id", "version", "idp_client_id"}).
+				AddRow("app_123", "Test Application", "member-123", "v1", "idp-client-123"))
+		mock.ExpectExec(`UPDATE "applications"`).
+			WillReturnError(errors.New("db down"))
+
+		result, err := service.UpdateApplicationPolicy(context.Background(), "app_123",
+			&UpdateApplicationPolicyRequest{SelectedFields: []policy.SelectedFieldRecord{{FieldName: "email", SchemaID: "schema-123"}}})
+
+		require.Error(t, err)
+		assert.Nil(t, result)
+		assert.Contains(t, err.Error(), "failed to persist updated selected fields")
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("UpdateApplicationPolicy_RestoreFailure_ReportsBothErrors", func(t *testing.T) {
 		db, mock, cleanup := dbtest.SetupMockDB(t)
 		defer cleanup()
 
@@ -632,28 +701,23 @@ func TestApplicationService_UpdateApplicationPolicy(t *testing.T) {
 		}
 		pdpService := policy.NewClient("http://mock-pdp")
 		pdpService.HTTPClient = &http.Client{Transport: mockTransport}
+		service := NewService(db, pdpService, &idptest.Mock{})
 
-		mockIDP := &idptest.Mock{}
-		service := NewService(db, pdpService, mockIDP)
-
-		clientID := "idp-client-123"
 		mock.ExpectQuery(`SELECT .*`).
 			WillReturnRows(sqlmock.NewRows([]string{"application_id", "application_name", "member_id", "version", "idp_client_id"}).
-				AddRow("app_123", "Test Application", "member-123", "v1", clientID))
-		// No ExpectExec for UPDATE: a failed PDP call must not touch the DB.
+				AddRow("app_123", "Test Application", "member-123", "v1", "idp-client-123"))
+		mock.ExpectExec(`UPDATE "applications"`).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec(`UPDATE "applications"`).
+			WillReturnError(errors.New("db down"))
 
-		req := &UpdateApplicationPolicyRequest{
-			SelectedFields: []policy.SelectedFieldRecord{
-				{FieldName: "email", SchemaID: "schema-123"},
-			},
-		}
+		result, err := service.UpdateApplicationPolicy(context.Background(), "app_123",
+			&UpdateApplicationPolicyRequest{SelectedFields: []policy.SelectedFieldRecord{{FieldName: "email", SchemaID: "schema-123"}}})
 
-		result, err := service.UpdateApplicationPolicy(context.Background(), "app_123", req)
-
-		assert.Error(t, err)
+		require.Error(t, err)
 		assert.Nil(t, result)
 		assert.Contains(t, err.Error(), "failed to update allow list")
-
+		assert.Contains(t, err.Error(), "failed to restore selected fields")
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 }

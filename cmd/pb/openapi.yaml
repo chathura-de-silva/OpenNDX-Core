@@ -710,7 +710,8 @@ paths:
         The application's consent bypass grants are left alone. An empty
         `selectedFields` revokes all of its grants except consent bypass
         grants. The application's stored selected fields are replaced with
-        the list sent.
+        the list sent. If the PDP update fails, the stored selected fields
+        are restored and the request fails.
         Field/policy updates go through this endpoint rather than the general
         application update endpoint.
       operationId: updateApplicationPolicy
