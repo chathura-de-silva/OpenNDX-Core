@@ -314,6 +314,26 @@ func TestService_CreateAccessGrants_EdgeCases(t *testing.T) {
 		assert.Equal(t, 365*24*time.Hour, grantLength(t, resp2.Records[0]), "the renewal sets the new length")
 	})
 
+	t.Run("CreateAccessGrants_RenewalKeepsOneClockReading", func(t *testing.T) {
+		db := setupTestDB(t)
+		insertField(t, db, "schema-123", "field1", true, false)
+		field1 := AccessGrantCreateRequestRecord{FieldName: "field1", SchemaID: "schema-123"}
+		// GORM's own clock reads a fixed, far-off time, so a write that
+		// takes a timestamp from GORM instead of the grant shows up.
+		gormClock := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+		service := NewService(db.Session(&gorm.Session{NowFunc: func() time.Time { return gormClock }}))
+
+		_, err := service.CreateAccessGrants(plainRequest("app-123", thirtyDays, field1))
+		require.NoError(t, err)
+		resp, err := service.CreateAccessGrants(plainRequest("app-123", oneYear, field1))
+		require.NoError(t, err)
+
+		assert.Equal(t, 365*24*time.Hour, grantLength(t, resp.Records[0]))
+		var stored AccessGrant
+		require.NoError(t, db.Take(&stored).Error)
+		assert.Equal(t, 365*24*time.Hour, stored.ExpiresAt.Sub(stored.UpdatedAt), "the stored row matches")
+	})
+
 	t.Run("CreateAccessGrants_MultipleFields", func(t *testing.T) {
 		db := setupTestDB(t)
 		service := NewService(db)

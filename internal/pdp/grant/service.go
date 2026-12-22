@@ -166,9 +166,13 @@ func upsertActiveGrant(
 		grant.ExpiresAt = expiresAt
 		grant.LegalBasis = legalBasis
 		grant.UpdatedAt = now
-		if err := tx.Model(&grant).
-			Select("expires_at", "legal_basis", "updated_at").
-			Updates(&grant).Error; err != nil {
+		// A map, not the struct: GORM replaces a struct's UpdatedAt with
+		// its own clock reading, and the grant's length is measured from now.
+		if err := tx.Model(&grant).Updates(map[string]any{
+			"expires_at":  expiresAt,
+			"legal_basis": legalBasis,
+			"updated_at":  now,
+		}).Error; err != nil {
 			return nil, fmt.Errorf("failed to renew access grant: %w", err)
 		}
 	}
