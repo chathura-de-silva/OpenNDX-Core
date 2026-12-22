@@ -51,10 +51,11 @@ type UpdateApplicationRequest struct {
 }
 
 // UpdateApplicationPolicyRequest replaces an existing application's allow-list (its
-// requested schema fields and their PDP grant duration).
+// requested schema fields and how long their PDP grants last, in seconds; nil
+// means defaultGrantDurationSeconds).
 type UpdateApplicationPolicyRequest struct {
-	SelectedFields []policy.SelectedFieldRecord `json:"selectedFields" validate:"required,min=1"`
-	GrantDuration  *policy.GrantDurationType    `json:"grantDuration,omitempty" validate:"omitempty,grant_duration_type_enum"`
+	SelectedFields       []policy.SelectedFieldRecord `json:"selectedFields" validate:"required,min=1"`
+	GrantDurationSeconds *int64                       `json:"grantDurationSeconds,omitempty"`
 }
 
 type ApplicationResponse struct {

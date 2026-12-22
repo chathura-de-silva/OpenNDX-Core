@@ -615,12 +615,12 @@ func TestUpdateApplicationPolicy_Success(t *testing.T) {
 	defer server.Close()
 
 	client := NewClient(server.URL, "test-token")
-	grantDuration := policy.GrantDurationTypeOneYear
+	grantDurationSeconds := int64(7776000)
 	req := &application.UpdateApplicationPolicyRequest{
 		SelectedFields: []policy.SelectedFieldRecord{
 			{FieldName: "email", SchemaID: "schema-1"},
 		},
-		GrantDuration: &grantDuration,
+		GrantDurationSeconds: &grantDurationSeconds,
 	}
 
 	resp, err := client.UpdateApplicationPolicy(context.Background(), "app_123", req)
@@ -635,6 +635,7 @@ func TestUpdateApplicationPolicy_Success(t *testing.T) {
 	assert.Equal(t, "/api/v1/applications/app_123/policy", capturedPath)
 	assert.Equal(t, http.MethodPut, capturedMethod)
 	assert.Equal(t, req.SelectedFields, capturedBody.SelectedFields)
+	assert.Equal(t, req.GrantDurationSeconds, capturedBody.GrantDurationSeconds)
 }
 
 func TestUpdateApplicationPolicy_TrimsTrailingSlashInBaseURL(t *testing.T) {

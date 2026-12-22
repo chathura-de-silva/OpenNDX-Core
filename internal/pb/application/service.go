@@ -22,6 +22,10 @@ import (
 // when the triggering request context has been canceled.
 const compensationTimeout = 10 * time.Second
 
+// defaultGrantDurationSeconds is how long an application's PDP grants last
+// when the request doesn't say: 30 days.
+const defaultGrantDurationSeconds int64 = 30 * 24 * 60 * 60
+
 // Service handles application-related operations
 type Service struct {
 	db            *gorm.DB
@@ -132,9 +136,9 @@ func (s *Service) CreateApplication(ctx context.Context, req *CreateApplicationR
 		return nil, fmt.Errorf("cannot grant access: application IdpClientID is nil")
 	}
 	policyReq := policy.AccessGrantCreateRequest{
-		ApplicationID: *application.IdpClientID,
-		Records:       application.SelectedFields,
-		GrantDuration: policy.GrantDurationTypeOneMonth, // Default duration
+		ApplicationID:        *application.IdpClientID,
+		Records:              application.SelectedFields,
+		GrantDurationSeconds: defaultGrantDurationSeconds,
 	}
 
 	// A disconnect must not cut this call short: the PDP may still commit,
@@ -261,15 +265,15 @@ func (s *Service) UpdateApplicationPolicy(ctx context.Context, applicationID str
 		return nil, fmt.Errorf("cannot update policy: application IdpClientID is nil")
 	}
 
-	grantDuration := policy.GrantDurationTypeOneMonth
-	if req.GrantDuration != nil {
-		grantDuration = *req.GrantDuration
+	grantDurationSeconds := defaultGrantDurationSeconds
+	if req.GrantDurationSeconds != nil {
+		grantDurationSeconds = *req.GrantDurationSeconds
 	}
 
 	policyReq := policy.AccessGrantCreateRequest{
-		ApplicationID: *application.IdpClientID,
-		Records:       req.SelectedFields,
-		GrantDuration: grantDuration,
+		ApplicationID:        *application.IdpClientID,
+		Records:              req.SelectedFields,
+		GrantDurationSeconds: grantDurationSeconds,
 	}
 
 	if _, err := s.policyService.CreateAccessGrants(ctx, policyReq); err != nil {
