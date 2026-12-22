@@ -5,7 +5,6 @@ package query
 
 import (
 	stderrors "errors"
-	"fmt"
 
 	"github.com/openndx/openndx/internal/oe/consent"
 	"github.com/openndx/openndx/internal/oe/federator/operation"
@@ -38,7 +37,7 @@ func policyErrorResponse(err error) graphql.Response {
 		return errorResponseWithCode("No response from authorization service", errors.CodePDPNoResponse)
 	default:
 		// The PDP couldn't be asked.
-		return errorResponseWithCode(fmt.Sprintf("Authorization check failed: %v", err), errors.CodePDPError)
+		return errorResponseWithCode("Authorization check failed", errors.CodePDPError)
 	}
 }
 

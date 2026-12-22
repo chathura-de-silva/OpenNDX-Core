@@ -565,7 +565,13 @@ func TestAnswer_ErrorResponses(t *testing.T) {
 		{
 			name:    "policy request failed",
 			policy:  &stubPolicy{err: stderrors.New("PDP request failed, status code: 500, response: pdp unavailable")},
-			message: "Authorization check failed: PDP request failed, status code: 500, response: pdp unavailable",
+			message: "Authorization check failed",
+			code:    errors.CodePDPError,
+		},
+		{
+			name:    "PDP unreachable",
+			policy:  &stubPolicy{err: stderrors.New(`Post "http://pdp.internal:8082/api/v1/policy/decide": dial tcp 10.0.0.7:8082: connection refused`)},
+			message: "Authorization check failed",
 			code:    errors.CodePDPError,
 		},
 		{

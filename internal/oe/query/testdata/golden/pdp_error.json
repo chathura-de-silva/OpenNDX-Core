@@ -6,7 +6,7 @@
         "extensions": {
           "code": "PDP_ERROR"
         },
-        "message": "Authorization check failed: PDP request failed, status code: 500, response: pdp unavailable\n"
+        "message": "Authorization check failed"
       }
     ]
   },
