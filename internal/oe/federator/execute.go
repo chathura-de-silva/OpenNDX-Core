@@ -47,10 +47,7 @@ func (f *Federator) fetchAll(ctx context.Context, appID string, fetches []*fetch
 			continue
 		}
 
-		wg.Add(1)
-		go func(i int, ft *fetch, client ProviderClient) {
-			defer wg.Done()
-
+		wg.Go(func() {
 			audit := ProviderFetch{
 				ApplicationID:   appID,
 				SchemaID:        ft.schemaID,
@@ -66,7 +63,7 @@ func (f *Federator) fetchAll(ctx context.Context, appID string, fetches []*fetch
 			}
 
 			slots[i] = fetchResult{response: response, err: err}
-		}(i, ft, client)
+		})
 	}
 
 	wg.Wait()
