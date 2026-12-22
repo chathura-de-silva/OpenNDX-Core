@@ -280,3 +280,43 @@ func TestHandler_CreateAccessGrants(t *testing.T) {
 		})
 	}
 }
+
+func TestHandler_ReplaceAccessGrants(t *testing.T) {
+	db := setupTestDB(t)
+	handler := NewHandler(NewService(db))
+	insertField(t, db, "schema-123", "person.email", true, false)
+	insertField(t, db, "schema-123", "person.phone", true, false)
+	_, err := handler.service.CreateAccessGrants(&AccessGrantCreateRequest{
+		ApplicationID: "app-123",
+		GrantDuration: GrantDurationTypeOneMonth,
+		Records:       []AccessGrantCreateRequestRecord{{FieldName: "person.email", SchemaID: "schema-123"}},
+	})
+	require.NoError(t, err)
+
+	replace := func(app, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/policy/applications/"+app+"/grants", bytes.NewBufferString(body))
+		req.SetPathValue("applicationId", app)
+		w := httptest.NewRecorder()
+		handler.ReplaceAccessGrants(w, req)
+		return w
+	}
+
+	w := replace("app-123", `{"grantDuration":"30d","records":[{"schemaId":"schema-123","fieldName":"person.phone"}]}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp AccessGrantListResponse
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	require.Len(t, resp.Records, 1)
+	assert.Equal(t, "person.phone", resp.Records[0].FieldName)
+	assert.Equal(t, "app-123", resp.Records[0].ApplicationID)
+
+	revoked, err := handler.service.ListAccessGrants(AccessGrantFilter{ApplicationID: "app-123", Status: GrantStatusRevoked})
+	require.NoError(t, err)
+	require.Len(t, revoked.Records, 1)
+	assert.Equal(t, "person.email", revoked.Records[0].FieldName)
+
+	assert.Equal(t, http.StatusBadRequest, replace("app-123", "invalid json").Code)
+	assert.Equal(t, http.StatusBadRequest, replace("app-123", `{"grantDuration":"30d"}`).Code, "records is required")
+	assert.Equal(t, http.StatusBadRequest, replace("app-123", `{"grantDuration":"7d","records":[]}`).Code)
+	assert.Equal(t, http.StatusNotFound,
+		replace("app-123", `{"grantDuration":"30d","records":[{"schemaId":"schema-123","fieldName":"person.missing"}]}`).Code)
+}

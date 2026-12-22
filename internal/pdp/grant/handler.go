@@ -39,6 +39,23 @@ func (h *Handler) CreateAccessGrants(w http.ResponseWriter, r *http.Request) {
 	utils.RespondWithSuccess(w, http.StatusOK, resp)
 }
 
+// ReplaceAccessGrants handles PUT /api/v1/policy/applications/{applicationId}/grants
+func (h *Handler) ReplaceAccessGrants(w http.ResponseWriter, r *http.Request) {
+	var req AccessGrantReplaceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		utils.RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	resp, err := h.service.ReplaceAccessGrants(r.PathValue("applicationId"), &req)
+	if err != nil {
+		respondWithServiceError(w, err)
+		return
+	}
+
+	utils.RespondWithSuccess(w, http.StatusOK, resp)
+}
+
 // GetAccessGrant handles GET /api/v1/policy/grants/{id}
 func (h *Handler) GetAccessGrant(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.service.GetAccessGrant(r.PathValue("id"))

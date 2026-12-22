@@ -48,10 +48,8 @@ func (s *Service) CreateAccessGrants(req *AccessGrantCreateRequest) (*AccessGran
 	if strings.TrimSpace(req.ApplicationID) == "" {
 		return nil, fmt.Errorf("%w: applicationId is required", ErrInvalidGrantRequest)
 	}
-	for _, record := range req.Records {
-		if record.SchemaID == "" || record.FieldName == "" {
-			return nil, fmt.Errorf("%w: every record needs a schemaId and a fieldName", ErrInvalidGrantRequest)
-		}
+	if err := checkRecords(req.Records); err != nil {
+		return nil, err
 	}
 	var legalBasis *string
 	if basis := strings.TrimSpace(req.LegalBasis); req.ConsentBypass {
@@ -74,36 +72,17 @@ func (s *Service) CreateAccessGrants(req *AccessGrantCreateRequest) (*AccessGran
 		return &AccessGrantListResponse{Records: records}, nil
 	}
 
-	pairs := make([][]any, 0, len(req.Records))
-	for _, record := range req.Records {
-		pairs = append(pairs, []any{record.SchemaID, record.FieldName})
-	}
-
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Lock the fields' policies so concurrent grants for the same
-		// field are serialized and cannot both create an active grant.
-		var fields []field
-		if err := tx.
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("(schema_id, field_name) IN ?", pairs).
-			Order("schema_id ASC, field_name ASC").
-			Find(&fields).Error; err != nil {
-			return fmt.Errorf("failed to fetch field policies: %w", err)
+		requiresConsent, err := lockFields(tx, req.Records)
+		if err != nil {
+			return err
 		}
-
-		requiresConsent := make(map[FieldKey]bool, len(fields))
-		for _, f := range fields {
-			requiresConsent[FieldKey{SchemaID: f.SchemaID, FieldName: f.FieldName}] = f.RequiresConsent
-		}
-		for _, record := range req.Records {
-			consent, ok := requiresConsent[FieldKey{SchemaID: record.SchemaID, FieldName: record.FieldName}]
-			if !ok {
-				return fmt.Errorf("%w for schema_id %s and field_name %s",
-					ErrFieldNotFound, record.SchemaID, record.FieldName)
-			}
-			if req.ConsentBypass && !consent {
-				return fmt.Errorf("%w: field %s of schema %s does not require consent, so there is no consent to bypass",
-					ErrInvalidGrantRequest, record.FieldName, record.SchemaID)
+		if req.ConsentBypass {
+			for _, record := range req.Records {
+				if !requiresConsent[record.key()] {
+					return fmt.Errorf("%w: field %s of schema %s does not require consent, so there is no consent to bypass",
+						ErrInvalidGrantRequest, record.FieldName, record.SchemaID)
+				}
 			}
 		}
 
@@ -121,6 +100,133 @@ func (s *Service) CreateAccessGrants(req *AccessGrantCreateRequest) (*AccessGran
 	}
 
 	return &AccessGrantListResponse{Records: records}, nil
+}
+
+// ReplaceAccessGrants sets the application's plain grants to exactly the
+// requested fields. Each field's grant is created or renewed for the
+// duration, and every other active plain grant the application holds is
+// revoked. Consent bypass grants are left alone.
+//
+// Empty records revokes all of the application's plain grants. Records must
+// be present, so a body that leaves it out can't do that by mistake. Every
+// field must have a field policy, or nothing is written.
+func (s *Service) ReplaceAccessGrants(applicationID string, req *AccessGrantReplaceRequest) (*AccessGrantListResponse, error) {
+	if strings.TrimSpace(applicationID) == "" {
+		return nil, fmt.Errorf("%w: applicationId is required", ErrInvalidGrantRequest)
+	}
+	if req.Records == nil {
+		return nil, fmt.Errorf("%w: records is required", ErrInvalidGrantRequest)
+	}
+	if err := checkRecords(req.Records); err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	expiresAt, ok := req.GrantDuration.ExpiresAt(now)
+	if !ok {
+		return nil, fmt.Errorf("%w: invalid grant duration %q", ErrInvalidGrantRequest, req.GrantDuration)
+	}
+
+	records := make([]AccessGrantResponse, 0, len(req.Records))
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		// Fields first, then grants: the same order as CreateAccessGrants,
+		// so the two can't deadlock.
+		if _, err := lockFields(tx, req.Records); err != nil {
+			return err
+		}
+		// Locking the application's active plain grants makes concurrent
+		// replaces for an application that holds any run one at a time.
+		var current []AccessGrant
+		if err := tx.
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("application_id = ? AND status = ? AND consent_bypass = ?", applicationID, GrantStatusActive, false).
+			Find(&current).Error; err != nil {
+			return fmt.Errorf("failed to fetch access grants: %w", err)
+		}
+
+		requested := make(map[FieldKey]bool, len(req.Records))
+		for _, record := range req.Records {
+			grant, err := upsertActiveGrant(tx, applicationID, record, nil, expiresAt, now)
+			if err != nil {
+				return err
+			}
+			records = append(records, grant.ToResponse())
+			requested[record.key()] = true
+		}
+
+		for i := range current {
+			if requested[FieldKey{SchemaID: current[i].SchemaID, FieldName: current[i].FieldName}] {
+				continue
+			}
+			if err := revoke(tx, &current[i], now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &AccessGrantListResponse{Records: records}, nil
+}
+
+// checkRecords rejects a record that doesn't name both a schema and a field.
+func checkRecords(records []AccessGrantCreateRequestRecord) error {
+	for _, record := range records {
+		if record.SchemaID == "" || record.FieldName == "" {
+			return fmt.Errorf("%w: every record needs a schemaId and a fieldName", ErrInvalidGrantRequest)
+		}
+	}
+	return nil
+}
+
+// lockFields locks the records' field policies, so concurrent grants for the
+// same field are serialized and cannot both create an active grant. It
+// returns whether each field requires consent, and fails with
+// ErrFieldNotFound for a field without a policy.
+func lockFields(tx *gorm.DB, records []AccessGrantCreateRequestRecord) (map[FieldKey]bool, error) {
+	if len(records) == 0 {
+		return map[FieldKey]bool{}, nil
+	}
+
+	pairs := make([][]any, 0, len(records))
+	for _, record := range records {
+		pairs = append(pairs, []any{record.SchemaID, record.FieldName})
+	}
+
+	var fields []field
+	if err := tx.
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("(schema_id, field_name) IN ?", pairs).
+		Order("schema_id ASC, field_name ASC").
+		Find(&fields).Error; err != nil {
+		return nil, fmt.Errorf("failed to fetch field policies: %w", err)
+	}
+
+	requiresConsent := make(map[FieldKey]bool, len(fields))
+	for _, f := range fields {
+		requiresConsent[FieldKey{SchemaID: f.SchemaID, FieldName: f.FieldName}] = f.RequiresConsent
+	}
+	for _, record := range records {
+		if _, ok := requiresConsent[record.key()]; !ok {
+			return nil, fmt.Errorf("%w for schema_id %s and field_name %s",
+				ErrFieldNotFound, record.SchemaID, record.FieldName)
+		}
+	}
+	return requiresConsent, nil
+}
+
+// revoke sets an active grant's status to revoked. The caller has locked it.
+func revoke(tx *gorm.DB, grant *AccessGrant, now time.Time) error {
+	grant.Status = GrantStatusRevoked
+	grant.UpdatedAt = now
+	if err := tx.Model(grant).
+		Select("status", "updated_at").
+		Updates(grant).Error; err != nil {
+		return fmt.Errorf("failed to revoke access grant: %w", err)
+	}
+	return nil
 }
 
 // upsertActiveGrant renews the application's active grant for the field, or
@@ -297,14 +403,7 @@ func (s *Service) RevokeAccessGrant(id string) (*AccessGrantResponse, error) {
 			return fmt.Errorf("%w: %s", ErrAccessGrantNotFound, id)
 		}
 
-		grant.Status = GrantStatusRevoked
-		grant.UpdatedAt = time.Now().UTC()
-		if err := tx.Model(&grant).
-			Select("status", "updated_at").
-			Updates(&grant).Error; err != nil {
-			return fmt.Errorf("failed to revoke access grant: %w", err)
-		}
-		return nil
+		return revoke(tx, &grant, time.Now().UTC())
 	})
 	if err != nil {
 		return nil, err

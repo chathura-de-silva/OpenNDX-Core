@@ -317,3 +317,110 @@ func TestService_CreateAccessGrants_EdgeCases(t *testing.T) {
 		assert.Equal(t, 2, len(resp.Records))
 	})
 }
+
+func TestService_ReplaceAccessGrants(t *testing.T) {
+	field := func(name string) AccessGrantCreateRequestRecord {
+		return AccessGrantCreateRequestRecord{SchemaID: "s1", FieldName: name}
+	}
+	replace := func(duration GrantDurationType, records ...AccessGrantCreateRequestRecord) *AccessGrantReplaceRequest {
+		return &AccessGrantReplaceRequest{GrantDuration: duration, Records: append([]AccessGrantCreateRequestRecord{}, records...)}
+	}
+	activePlain := func(t *testing.T, service *Service, app string) map[string]AccessGrantResponse {
+		t.Helper()
+		plain := false
+		resp, err := service.ListAccessGrants(AccessGrantFilter{ApplicationID: app, Status: GrantStatusActive, ConsentBypass: &plain})
+		require.NoError(t, err)
+		byField := make(map[string]AccessGrantResponse, len(resp.Records))
+		for _, grant := range resp.Records {
+			byField[grant.FieldName] = grant
+		}
+		return byField
+	}
+
+	t.Run("RevokesDroppedFieldsAndRenewsKeptOnes", func(t *testing.T) {
+		service := newBypassService(t)
+		insertGrant(t, service.db, "s1", "allowlist", "app-A", time.Now().Add(-time.Hour))
+		dropped := grantPlain(t, service, "app-A", GrantDurationTypeOneMonth, "allowlist_consent")
+
+		resp, err := service.ReplaceAccessGrants("app-A", replace(GrantDurationTypeOneYear, field("allowlist"), field("open")))
+		require.NoError(t, err)
+		require.Len(t, resp.Records, 2)
+		assert.Equal(t, "allowlist", resp.Records[0].FieldName)
+		assert.Equal(t, "open", resp.Records[1].FieldName)
+
+		active := activePlain(t, service, "app-A")
+		require.Len(t, active, 2)
+		// The expired grant for the kept field is renewed, not replaced.
+		assert.Equal(t, resp.Records[0].ID, active["allowlist"].ID)
+		expiresAt, err := time.Parse(time.RFC3339, active["allowlist"].ExpiresAt)
+		require.NoError(t, err)
+		assert.WithinDuration(t, time.Now().AddDate(1, 0, 0), expiresAt, 5*time.Second)
+
+		got, err := service.GetAccessGrant(dropped.ID)
+		require.NoError(t, err)
+		assert.Equal(t, GrantStatusRevoked, got.Status)
+	})
+
+	t.Run("LeavesBypassGrantsAndOtherApplicationsAlone", func(t *testing.T) {
+		service := newBypassService(t)
+		bypass := grantBypass(t, service, "app-A", "consent")[0]
+		other := grantPlain(t, service, "app-B", GrantDurationTypeOneMonth, "allowlist")
+		grantPlain(t, service, "app-A", GrantDurationTypeOneMonth, "allowlist")
+
+		_, err := service.ReplaceAccessGrants("app-A", replace(GrantDurationTypeOneMonth))
+		require.NoError(t, err)
+
+		gotBypass, err := service.GetAccessGrant(bypass.ID)
+		require.NoError(t, err)
+		assert.Equal(t, bypass, *gotBypass)
+		gotOther, err := service.GetAccessGrant(other.ID)
+		require.NoError(t, err)
+		assert.Equal(t, other, *gotOther)
+	})
+
+	t.Run("EmptyRecordsRevokesAllPlainGrants", func(t *testing.T) {
+		service := newBypassService(t)
+		grantPlain(t, service, "app-A", GrantDurationTypeOneMonth, "allowlist")
+		grantPlain(t, service, "app-A", GrantDurationTypeOneMonth, "open")
+
+		resp, err := service.ReplaceAccessGrants("app-A", replace(GrantDurationTypeOneMonth))
+		require.NoError(t, err)
+		assert.NotNil(t, resp.Records, "records serializes as [] rather than null")
+		assert.Empty(t, resp.Records)
+		assert.Empty(t, activePlain(t, service, "app-A"))
+	})
+
+	t.Run("UnknownFieldChangesNothing", func(t *testing.T) {
+		service := newBypassService(t)
+		kept := grantPlain(t, service, "app-A", GrantDurationTypeOneMonth, "allowlist")
+
+		_, err := service.ReplaceAccessGrants("app-A", replace(GrantDurationTypeOneYear, field("open"), field("nope")))
+		assert.ErrorIs(t, err, ErrFieldNotFound)
+
+		active := activePlain(t, service, "app-A")
+		require.Len(t, active, 1)
+		assert.Equal(t, kept, active["allowlist"])
+	})
+
+	t.Run("InvalidRequest", func(t *testing.T) {
+		service := newBypassService(t)
+		grantPlain(t, service, "app-A", GrantDurationTypeOneMonth, "allowlist")
+
+		tests := map[string]struct {
+			app string
+			req *AccessGrantReplaceRequest
+		}{
+			"no application":    {" ", replace(GrantDurationTypeOneMonth)},
+			"no records":        {"app-A", &AccessGrantReplaceRequest{GrantDuration: GrantDurationTypeOneMonth}},
+			"record lacks part": {"app-A", replace(GrantDurationTypeOneMonth, AccessGrantCreateRequestRecord{FieldName: "open"})},
+			"bad duration":      {"app-A", replace("7d", field("open"))},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				_, err := service.ReplaceAccessGrants(tt.app, tt.req)
+				assert.ErrorIs(t, err, ErrInvalidGrantRequest)
+			})
+		}
+		assert.Len(t, activePlain(t, service, "app-A"), 1, "a rejected request revokes nothing")
+	})
+}

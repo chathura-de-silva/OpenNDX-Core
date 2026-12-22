@@ -9,6 +9,10 @@ type AccessGrantCreateRequestRecord struct {
 	SchemaID  string `json:"schemaId"`
 }
 
+func (r AccessGrantCreateRequestRecord) key() FieldKey {
+	return FieldKey{SchemaID: r.SchemaID, FieldName: r.FieldName}
+}
+
 // AccessGrantCreateRequest grants one application access to fields for a
 // duration. A field the application already holds an active grant of the same
 // kind for has that grant renewed.
@@ -21,6 +25,15 @@ type AccessGrantCreateRequest struct {
 	GrantDuration GrantDurationType                `json:"grantDuration"`
 	ConsentBypass bool                             `json:"consentBypass,omitempty"`
 	LegalBasis    string                           `json:"legalBasis,omitempty"`
+}
+
+// AccessGrantReplaceRequest sets one application's plain grants to exactly
+// the listed fields, each for the duration. The application is named in the
+// path. A nil Records, from a body that leaves it out, is rejected; an empty
+// one revokes all of the application's plain grants.
+type AccessGrantReplaceRequest struct {
+	Records       []AccessGrantCreateRequestRecord `json:"records"`
+	GrantDuration GrantDurationType                `json:"grantDuration"`
 }
 
 // AccessGrantResponse is one access grant.

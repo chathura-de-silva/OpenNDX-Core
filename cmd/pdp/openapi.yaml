@@ -244,6 +244,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/policy/applications/{applicationId}/grants:
+    put:
+      summary: Replace an Application's Access Grants
+      description: |
+        Set the application's plain grants to exactly the listed fields. Each
+        field's grant is created, or renewed if the application already holds
+        an active plain grant for it, for grantDuration starting now. Every
+        other active plain grant the application holds is revoked. Consent
+        bypass grants are left alone.
+
+        An empty records list revokes all of the application's plain grants.
+        records must be present: a body without it is rejected. The request
+        runs in one transaction, so on any error nothing is written.
+      tags:
+        - Access Grants
+      parameters:
+        - name: applicationId
+          in: path
+          required: true
+          description: OIDC client_id of the application
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccessGrantReplaceRequest'
+      responses:
+        '200':
+          description: The application's active plain grant for each requested field, in request order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessGrantListResponse'
+        '400':
+          description: |
+            Invalid body, blank applicationId, missing records, record without
+            schemaId or fieldName, or unknown grantDuration. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: A requested field has no field policy. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/policy/fields:
     get:
       summary: List Field Policies
@@ -694,6 +749,33 @@ components:
           description: Why the application may read the fields without consent, for example the law that authorizes it. Consent bypass grants only.
           example: "Police Act s.12"
 
+    AccessGrantReplaceRequest:
+      type: object
+      required:
+        - grantDuration
+        - records
+      properties:
+        grantDuration:
+          type: string
+          enum: [ "30d", "365d" ]
+          description: How long the grants last, from the time of the call
+          example: "30d"
+        records:
+          type: array
+          description: The fields the application keeps or gains plain access to. An empty list revokes all of its plain grants.
+          items:
+            type: object
+            required:
+              - fieldName
+              - schemaId
+            properties:
+              fieldName:
+                type: string
+                example: "person.fullName"
+              schemaId:
+                type: string
+                example: "schema_001"
+
     AccessGrant:
       type: object
       required:
@@ -757,4 +839,4 @@ tags:
   - name: Field Policy Management
     description: Field policy management operations
   - name: Access Grants
-    description: Grant, list and revoke applications' access to fields
+    description: Grant, replace, list and revoke applications' access to fields

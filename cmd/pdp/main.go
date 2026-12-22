@@ -85,6 +85,7 @@ func run() error {
 	mux.HandleFunc("POST /api/v1/policy/grants", grantHandler.CreateAccessGrants)
 	mux.HandleFunc("GET /api/v1/policy/grants/{id}", grantHandler.GetAccessGrant)
 	mux.HandleFunc("POST /api/v1/policy/grants/{id}/revoke", grantHandler.RevokeAccessGrant)
+	mux.HandleFunc("PUT /api/v1/policy/applications/{applicationId}/grants", grantHandler.ReplaceAccessGrants)
 	mux.HandleFunc("POST /api/v1/policy/decide", decisionHandler.GetPolicyDecision)
 
 	// Health check endpoint
