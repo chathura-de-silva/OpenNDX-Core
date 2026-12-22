@@ -267,22 +267,49 @@ func TestBuildPlan(t *testing.T) {
 	t.Run("rejects items that map different values to one provider argument", func(t *testing.T) {
 		_, _, err := tryPlan(t, `{ personInfo(nic: "1") { ownedVehicles { a: fines(year: 2024) { amount } b: fines(year: 2023) { amount } } } }`, nil, planTestMappings)
 
-		assert.EqualError(t, err, "personInfo.ownedVehicles.a.amount and personInfo.ownedVehicles.b.amount need different values of the provider argument "+
+		assert.EqualError(t, err, "personInfo.ownedVehicles.a and personInfo.ownedVehicles.b need different values of the provider argument "+
 			"vehicle.list.data.fines(year:), but one provider query reads the items of list field personInfo.ownedVehicles")
 	})
 
 	t.Run("rejects nested items that map different values to one provider argument", func(t *testing.T) {
 		_, _, err := tryPlan(t, `{ personInfo(nic: "1") { ownedVehicles { fines(year: 2024) { a: payments(status: PAID) { paid } b: payments(status: DUE) { paid } } } } }`, nil, planTestMappings)
 
-		assert.EqualError(t, err, "personInfo.ownedVehicles.fines.a.paid and personInfo.ownedVehicles.fines.b.paid need different values of the provider argument "+
+		assert.EqualError(t, err, "personInfo.ownedVehicles.fines.a and personInfo.ownedVehicles.fines.b need different values of the provider argument "+
 			"vehicle.list.data.fines.payments(status:), but one provider query reads the items of list field personInfo.ownedVehicles")
 	})
 
 	t.Run("rejects an item field below a mapped target that doesn't carry the argument", func(t *testing.T) {
 		_, _, err := tryPlan(t, `{ personInfo(nic: "1") { ownedVehicles { fines(year: 2024) { amount } fineCount } } }`, nil, planTestMappings)
 
-		assert.EqualError(t, err, "personInfo.ownedVehicles.fines.amount and personInfo.ownedVehicles.fineCount need different values of the provider argument "+
+		assert.EqualError(t, err, "personInfo.ownedVehicles.fines and personInfo.ownedVehicles.fineCount need different values of the provider argument "+
 			"vehicle.list.data.fines(year:), but one provider query reads the items of list field personInfo.ownedVehicles")
+	})
+
+	t.Run("shares a list's fetch with an alias whose items read nothing from the provider", func(t *testing.T) {
+		op, p := planFor(t, `{ personInfo(nic: "1") { a: ownedVehicles { regNo } b: ownedVehicles { __typename } } }`, nil)
+
+		require.Len(t, p.fetches, 1, "the list itself takes the arguments, so b needs the same fetch as a")
+		assert.Equal(t, `query Queryvehicle_registry_v1 ($ownerNic: String!) { vehicle { list(ownerNic: $ownerNic) { data { registrationNumber } } } }`,
+			compact(p.fetches[0].query))
+		a, b := op.Fields[0].Selections[0], op.Fields[0].Selections[1]
+		assert.Same(t, p.fetches[0], p.sources[a])
+		assert.Same(t, p.fetches[0], p.sources[b])
+	})
+
+	t.Run("rejects a list inside the items that doesn't take a sibling's argument", func(t *testing.T) {
+		_, _, err := tryPlan(t, `{ personInfo(nic: "1") { ownedVehicles { a: fines(year: 2024) { amount } b: fines { __typename } } } }`, nil, planTestMappings)
+
+		assert.EqualError(t, err, "personInfo.ownedVehicles.a and personInfo.ownedVehicles.b need different values of the provider argument "+
+			"vehicle.list.data.fines(year:), but one provider query reads the items of list field personInfo.ownedVehicles")
+	})
+
+	t.Run("rejects an argument inside a list's items mapped to the list", func(t *testing.T) {
+		_, _, err := tryPlan(t, `{ personInfo(nic: "1") { ownedVehicles { fines(year: 2024) { amount } } } }`, nil, []*graphql.ArgMapping{
+			{SchemaID: "vehicle-registry-v1", Source: "Vehicle.fines(year:)", Target: "vehicle.list(year:)"},
+		})
+
+		assert.EqualError(t, err, "personInfo.ownedVehicles.fines and personInfo.ownedVehicles need different values of the provider argument "+
+			"vehicle.list(year:), but one provider query reads the items of list field personInfo.ownedVehicles")
 	})
 
 	t.Run("suffixes a variable whose name is already taken", func(t *testing.T) {

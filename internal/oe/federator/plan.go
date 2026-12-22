@@ -65,6 +65,10 @@ type providerArgument struct {
 type providerRead struct {
 	field *operation.Field
 	path  string
+	// list is set for a list field with a selection. Its fetch reads the
+	// provider list for its items, so the list takes arguments like any other
+	// read, but its items' fields are selected instead of it.
+	list bool
 }
 
 // elementScope is the provider list whose items the fields inside a consumer list
@@ -158,6 +162,7 @@ func (p *planner) field(field *operation.Field, scope *elementScope) error {
 	case scope != nil && info != nil && (isList || len(field.Selections) == 0):
 		requested := scope.requested + "." + relativePath(info.ProviderField, scope.declared)
 		if isList && len(field.Selections) > 0 {
+			*scope.reads = append(*scope.reads, providerRead{field: field, path: requested, list: true})
 			return p.fields(field.Selections, &elementScope{reads: scope.reads, declared: info.ProviderField, requested: requested})
 		}
 		*scope.reads = append(*scope.reads, providerRead{field: field, path: requested})
@@ -168,6 +173,7 @@ func (p *planner) field(field *operation.Field, scope *elementScope) error {
 		if isList && len(field.Selections) > 0 {
 			// One fetch serves the whole list, and its items' fields carry
 			// arguments for it too, so they are read before the fetch is chosen.
+			reads = []providerRead{{field: field, path: info.ProviderField, list: true}}
 			scope := &elementScope{reads: &reads, declared: info.ProviderField, requested: info.ProviderField}
 			if err := p.fields(field.Selections, scope); err != nil {
 				return err
@@ -182,7 +188,9 @@ func (p *planner) field(field *operation.Field, scope *elementScope) error {
 		p.plan.sources[field] = f
 		f.consumerFields = append(f.consumerFields, field)
 		for _, read := range reads {
-			f.addField(read.path)
+			if !read.list {
+				f.addField(read.path)
+			}
 		}
 		return nil
 
@@ -233,8 +241,9 @@ func (p *planner) fetchFor(field *operation.Field, reads []providerRead) (*fetch
 // the provider field it reads; the first binding for each target path and
 // argument wins. One provider query sends one value for each argument, so
 // every read below a target path must take the same value for it: a read that
-// takes another value, or none, is an error. Only the items of a list make
-// more than one read. The result is sorted.
+// takes another value, or none, is an error. Only a list makes more than one
+// read: one for itself, and one for each list and leaf in its items. The
+// result is sorted.
 func (p *planner) arguments(field *operation.Field, reads []providerRead) ([]providerArgument, error) {
 	type target struct{ path, name string }
 	taken := make([]map[target]providerArgument, len(reads))
