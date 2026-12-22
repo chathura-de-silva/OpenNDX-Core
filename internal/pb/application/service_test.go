@@ -100,6 +100,7 @@ func TestApplicationService_CreateApplication(t *testing.T) {
 		// presents from the token), not the portal's random ApplicationID UUID. See #447.
 		assert.Equal(t, "POST /api/v1/policy/grants", capturedRequest)
 		assert.Equal(t, "mock-client-id", capturedAllowList.ApplicationID)
+		assert.Equal(t, int64(2592000), capturedAllowList.GrantDurationSeconds, "a new application's grants last 30 days")
 
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
@@ -468,8 +469,8 @@ func TestApplicationService_UpdateApplicationPolicy(t *testing.T) {
 
 		// The allow-list is keyed by the IdP client_id, not the portal application ID.
 		assert.Equal(t, clientID, capturedAllowList.ApplicationID)
-		// GrantDuration defaults to one month when the request omits it.
-		assert.Equal(t, policy.GrantDurationTypeOneMonth, capturedAllowList.GrantDuration)
+		// The grants last 30 days when the request doesn't say.
+		assert.Equal(t, int64(2592000), capturedAllowList.GrantDurationSeconds)
 
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
@@ -506,19 +507,19 @@ func TestApplicationService_UpdateApplicationPolicy(t *testing.T) {
 		mock.ExpectExec(`UPDATE "applications"`).
 			WillReturnResult(sqlmock.NewResult(0, 1))
 
-		grantDuration := policy.GrantDurationTypeOneYear
+		grantDurationSeconds := int64(7776000)
 		req := &UpdateApplicationPolicyRequest{
 			SelectedFields: []policy.SelectedFieldRecord{
 				{FieldName: "email", SchemaID: "schema-123"},
 			},
-			GrantDuration: &grantDuration,
+			GrantDurationSeconds: &grantDurationSeconds,
 		}
 
 		result, err := service.UpdateApplicationPolicy(context.Background(), "app_123", req)
 
 		assert.NoError(t, err)
 		assert.NotNil(t, result)
-		assert.Equal(t, policy.GrantDurationTypeOneYear, capturedAllowList.GrantDuration)
+		assert.Equal(t, int64(7776000), capturedAllowList.GrantDurationSeconds)
 
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})

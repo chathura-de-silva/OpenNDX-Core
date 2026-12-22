@@ -442,7 +442,7 @@ func runPolicyUpdate(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("policy update", flag.ExitOnError)
 	fs.String("profile", profileName, "Named profile to use for defaults (env NDX_PROFILE; see 'ondx profile list')")
 	appID := fs.String("app-id", "", "Application ID to update (required)")
-	grantDuration := fs.String("grant-duration", "", "Grant duration for the granted fields, e.g. 30d or 365d (default: server default)")
+	grantDuration := fs.String("grant-duration", "", "How long the granted fields' grants last, e.g. 30d, 90d, 1y or 720h (default: 30 days)")
 	pbURL := fs.String("pb-url", firstNonEmpty(os.Getenv("NDX_PB_URL"), active.PBURL), "Portal Backend base URL (env NDX_PB_URL)")
 	credentialsPath := fs.String("credentials-path", "", "Path to the cached token (default ~/.openndx/credentials.json, or credentials-<profile>.json for a non-default profile)")
 	insecure := fs.Bool("insecure", active.Insecure, "Skip TLS certificate verification (local dev only, e.g. against ThunderID's self-signed cert)")
@@ -476,8 +476,11 @@ func runPolicyUpdate(ctx context.Context, args []string) error {
 
 	req := &application.UpdateApplicationPolicyRequest{SelectedFields: selectedFields}
 	if *grantDuration != "" {
-		gd := policy.GrantDurationType(*grantDuration)
-		req.GrantDuration = &gd
+		seconds, err := parseGrantDuration(*grantDuration)
+		if err != nil {
+			return fmt.Errorf("--grant-duration: %w", err)
+		}
+		req.GrantDurationSeconds = &seconds
 	}
 
 	path := *credentialsPath

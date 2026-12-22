@@ -16,14 +16,6 @@ type SelectedFieldRecord struct {
 	SchemaID  string `json:"schemaId"`
 }
 
-// GrantDurationType represents the grant duration type enum
-type GrantDurationType string
-
-const (
-	GrantDurationTypeOneMonth GrantDurationType = "30d"
-	GrantDurationTypeOneYear  GrantDurationType = "365d"
-)
-
 // Source represents the source enum
 type Source string
 

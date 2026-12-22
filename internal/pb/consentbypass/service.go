@@ -64,8 +64,9 @@ func (s *Service) Grant(ctx context.Context, applicationID string, req *GrantReq
 	if strings.TrimSpace(req.LegalBasis) == "" {
 		return nil, fmt.Errorf("%w: legalBasis is required", ErrInvalidRequest)
 	}
-	if req.GrantDuration == "" {
-		return nil, fmt.Errorf("%w: grantDuration is required", ErrInvalidRequest)
+	// The PDP checks the range; an absent length decodes as 0.
+	if req.GrantDurationSeconds == 0 {
+		return nil, fmt.Errorf("%w: grantDurationSeconds is required", ErrInvalidRequest)
 	}
 
 	app, err := s.applications.GetApplication(ctx, applicationID)
@@ -78,11 +79,11 @@ func (s *Service) Grant(ctx context.Context, applicationID string, req *GrantReq
 
 	// Grants are keyed by the IdP client_id, as for the allow-list.
 	resp, err := s.policyService.CreateAccessGrants(ctx, policy.AccessGrantCreateRequest{
-		ApplicationID: *app.IdpClientID,
-		Records:       req.Fields,
-		GrantDuration: req.GrantDuration,
-		ConsentBypass: true,
-		LegalBasis:    req.LegalBasis,
+		ApplicationID:        *app.IdpClientID,
+		Records:              req.Fields,
+		GrantDurationSeconds: req.GrantDurationSeconds,
+		ConsentBypass:        true,
+		LegalBasis:           req.LegalBasis,
 	})
 	if err != nil {
 		return nil, err

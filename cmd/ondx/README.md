@@ -130,7 +130,7 @@ Every command that logs in or calls the Portal Backend accepts `--profile`, `--c
 
 ### `ondx policy update`
 
-`--app-id` and one or more `--field schemaId:fieldName`, optionally `--grant-duration 30d` or `365d`. Pass every field the saved policy should contain, including ones it already has: the Portal Backend replaces its stored list. Leaving a field out does not currently revoke its existing grant in the Policy Decision Point.
+`--app-id` and one or more `--field schemaId:fieldName`, optionally `--grant-duration`, as days (`30d`, `90d`), years of 365 days (`1y`) or a Go duration (`720h`); without it the grants last 30 days. The Policy Decision Point accepts one hour to 365 days. Pass every field the saved policy should contain, including ones it already has: the Portal Backend replaces its stored list. Leaving a field out does not currently revoke its existing grant in the Policy Decision Point.
 
 ## Configuration
 

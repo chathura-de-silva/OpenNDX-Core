@@ -254,7 +254,7 @@ func TestClient_CreateAccessGrants_Success(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, applicationID, req.ApplicationID)
 		assert.NotEmpty(t, req.Records)
-		assert.Equal(t, GrantDurationTypeOneMonth, req.GrantDuration)
+		assert.Equal(t, int64(2592000), req.GrantDurationSeconds)
 
 		// Send response
 		response := AccessGrantListResponse{
@@ -276,7 +276,7 @@ func TestClient_CreateAccessGrants_Success(t *testing.T) {
 				SchemaID:  "test-schema-123",
 			},
 		},
-		GrantDuration: GrantDurationTypeOneMonth,
+		GrantDurationSeconds: 2592000,
 	}
 
 	response, err := service.CreateAccessGrants(context.Background(), request)
@@ -306,7 +306,7 @@ func TestClient_CreateAccessGrants_Non200Status(t *testing.T) {
 				SchemaID:  "test-schema",
 			},
 		},
-		GrantDuration: GrantDurationTypeOneMonth,
+		GrantDurationSeconds: 2592000,
 	}
 
 	response, err := service.CreateAccessGrants(context.Background(), request)
@@ -334,7 +334,7 @@ func TestClient_CreateAccessGrants_InvalidJSONResponse(t *testing.T) {
 				SchemaID:  "test-schema",
 			},
 		},
-		GrantDuration: GrantDurationTypeOneMonth,
+		GrantDurationSeconds: 2592000,
 	}
 
 	response, err := service.CreateAccessGrants(context.Background(), request)
@@ -355,7 +355,7 @@ func TestClient_CreateAccessGrants_NetworkError(t *testing.T) {
 				SchemaID:  "test-schema",
 			},
 		},
-		GrantDuration: GrantDurationTypeOneMonth,
+		GrantDurationSeconds: 2592000,
 	}
 
 	response, err := service.CreateAccessGrants(context.Background(), request)
@@ -374,7 +374,7 @@ func TestClient_CreateAccessGrants_MarshalError(t *testing.T) {
 				SchemaID:  "test-schema",
 			},
 		},
-		GrantDuration: GrantDurationTypeOneMonth,
+		GrantDurationSeconds: 2592000,
 	}
 
 	// This should work fine - marshal errors are very rare with our simple models

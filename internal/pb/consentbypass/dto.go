@@ -8,9 +8,9 @@ import "github.com/openndx/openndx/internal/pb/policy"
 // GrantRequest grants an application consent bypass for fields: the
 // application reads them without the owner's consent.
 type GrantRequest struct {
-	Fields        []policy.SelectedFieldRecord `json:"fields" validate:"required,min=1"`
-	LegalBasis    string                       `json:"legalBasis" validate:"required"`
-	GrantDuration policy.GrantDurationType     `json:"grantDuration" validate:"required,grant_duration_type_enum"`
+	Fields               []policy.SelectedFieldRecord `json:"fields" validate:"required,min=1"`
+	LegalBasis           string                       `json:"legalBasis" validate:"required"`
+	GrantDurationSeconds int64                        `json:"grantDurationSeconds"`
 }
 
 // Grant is one consent bypass grant.

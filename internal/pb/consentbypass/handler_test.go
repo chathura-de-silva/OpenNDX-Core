@@ -186,7 +186,7 @@ func (e *bypassTestEnv) serve(method, path, body string, user callertest.TestUse
 
 func (e *bypassTestEnv) grant(user callertest.TestUser) *httptest.ResponseRecorder {
 	return e.serve(http.MethodPost, "/api/v1/applications/"+e.applicationID+"/consent-bypass-grants",
-		`{"fields":[{"schemaId":"identity-registry","fieldName":"person.nic"}],"legalBasis":"Police Act s.12","grantDuration":"30d"}`, user)
+		`{"fields":[{"schemaId":"identity-registry","fieldName":"person.nic"}],"legalBasis":"Police Act s.12","grantDurationSeconds":2592000}`, user)
 }
 
 func TestConsentBypassEndpoints_GrantListRevoke(t *testing.T) {
@@ -208,6 +208,7 @@ func TestConsentBypassEndpoints_GrantListRevoke(t *testing.T) {
 
 	// One PDP call creates the grant as a consent bypass grant.
 	assert.Equal(t, []string{"POST /api/v1/policy/grants"}, env.pdp.requests)
+	assert.Equal(t, int64(2592000), env.pdp.created.GrantDurationSeconds)
 	assert.True(t, env.pdp.created.ConsentBypass)
 	assert.Equal(t, "police-client", env.pdp.created.ApplicationID)
 
@@ -277,20 +278,24 @@ func TestConsentBypassEndpoints_Errors(t *testing.T) {
 	}{
 		"unknown application": {
 			"/api/v1/applications/app-missing/consent-bypass-grants",
-			`{"fields":[{"schemaId":"identity-registry","fieldName":"person.nic"}],"legalBasis":"x","grantDuration":"30d"}`, http.StatusNotFound,
+			`{"fields":[{"schemaId":"identity-registry","fieldName":"person.nic"}],"legalBasis":"x","grantDurationSeconds":2592000}`, http.StatusNotFound,
 		},
 		"invalid body": {"/api/v1/applications/" + env.applicationID + "/consent-bypass-grants", `{`, http.StatusBadRequest},
 		"no fields": {
 			"/api/v1/applications/" + env.applicationID + "/consent-bypass-grants",
-			`{"fields":[],"legalBasis":"x","grantDuration":"30d"}`, http.StatusBadRequest,
+			`{"fields":[],"legalBasis":"x","grantDurationSeconds":2592000}`, http.StatusBadRequest,
 		},
 		"no legal basis": {
 			"/api/v1/applications/" + env.applicationID + "/consent-bypass-grants",
-			`{"fields":[{"schemaId":"identity-registry","fieldName":"person.nic"}],"legalBasis":" ","grantDuration":"30d"}`, http.StatusBadRequest,
+			`{"fields":[{"schemaId":"identity-registry","fieldName":"person.nic"}],"legalBasis":" ","grantDurationSeconds":2592000}`, http.StatusBadRequest,
 		},
 		"no grant duration": {
 			"/api/v1/applications/" + env.applicationID + "/consent-bypass-grants",
 			`{"fields":[{"schemaId":"identity-registry","fieldName":"person.nic"}],"legalBasis":"x"}`, http.StatusBadRequest,
+		},
+		"duration as a label": {
+			"/api/v1/applications/" + env.applicationID + "/consent-bypass-grants",
+			`{"fields":[{"schemaId":"identity-registry","fieldName":"person.nic"}],"legalBasis":"x","grantDuration":"30d"}`, http.StatusBadRequest,
 		},
 	}
 	for name, tt := range tests {

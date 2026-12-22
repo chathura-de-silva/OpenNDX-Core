@@ -114,15 +114,16 @@ func (r FieldPolicyPatchRequest) IsEmpty() bool {
 		!r.RequiresConsent.Set
 }
 
-// AccessGrantCreateRequest grants one application access to fields for a
-// duration. The PDP renews a field's existing active grant of the same kind.
+// AccessGrantCreateRequest grants one application access to fields for
+// GrantDurationSeconds from the time of the call. The PDP sets the range the
+// length must fall in. The PDP renews a field's existing active grant of the same kind.
 // With ConsentBypass set and a LegalBasis, the grants are consent bypass grants.
 type AccessGrantCreateRequest struct {
-	ApplicationID string                `json:"applicationId" validate:"required"`
-	Records       []SelectedFieldRecord `json:"records" validate:"required,dive"`
-	GrantDuration GrantDurationType     `json:"grantDuration" validate:"required,grant_duration_type_enum"`
-	ConsentBypass bool                  `json:"consentBypass,omitempty"`
-	LegalBasis    string                `json:"legalBasis,omitempty"`
+	ApplicationID        string                `json:"applicationId" validate:"required"`
+	Records              []SelectedFieldRecord `json:"records" validate:"required,dive"`
+	GrantDurationSeconds int64                 `json:"grantDurationSeconds"`
+	ConsentBypass        bool                  `json:"consentBypass,omitempty"`
+	LegalBasis           string                `json:"legalBasis,omitempty"`
 }
 
 // Access grant statuses

@@ -704,7 +704,8 @@ paths:
       summary: Update application policy
       description: |
         Replaces the application's selected fields, and grants it access to
-        each of them in the PDP for `grantDuration` (default `30d`),
+        each of them in the PDP for `grantDurationSeconds` (default
+        2592000, 30 days),
         renewing the grants it already holds. A field left out keeps its PDP
         grant until the grant expires or is revoked with
         `DELETE /api/v1/schemas/{schemaId}/field-policies/{id}/allowlist/{applicationId}`.
@@ -787,7 +788,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConsentBypassGrantCollection'
         '400':
-          description: Missing fields, legalBasis or grantDuration, or a field that doesn't require consent; nothing is granted
+          description: Missing fields, legalBasis or grantDurationSeconds, grantDurationSeconds outside 3600 to 31536000, or a field that doesn't require consent; nothing is granted
           content:
             application/json:
               schema:
@@ -1249,10 +1250,16 @@ components:
           type: string
           description: Reference to the schema the field belongs to
 
-    GrantDurationType:
-      type: string
-      enum: ["30d", "365d"]
-      description: PDP grant duration for an application's field access policy
+    GrantDurationSeconds:
+      type: integer
+      format: int64
+      minimum: 3600
+      maximum: 31536000
+      description: |
+        How long the PDP grants last, in seconds from the time of the call:
+        from one hour to 365 days. The PDP checks the range, and a value
+        outside it fails with its 400.
+      example: 2592000
 
     FieldPolicyCreateRequestRecord:
       type: object
@@ -1612,15 +1619,17 @@ components:
             $ref: '#/components/schemas/SelectedFieldRecord'
           minItems: 1
           description: Replaces the application's selected fields
-        grantDuration:
-          $ref: '#/components/schemas/GrantDurationType'
+        grantDurationSeconds:
+          allOf:
+            - $ref: '#/components/schemas/GrantDurationSeconds'
+          default: 2592000
 
     ConsentBypassRequest:
       type: object
       required:
         - fields
         - legalBasis
-        - grantDuration
+        - grantDurationSeconds
       properties:
         fields:
           type: array
@@ -1632,8 +1641,8 @@ components:
           type: string
           description: Why the application may skip consent, for example the law that authorizes it
           example: "Police Act s.12"
-        grantDuration:
-          $ref: '#/components/schemas/GrantDurationType'
+        grantDurationSeconds:
+          $ref: '#/components/schemas/GrantDurationSeconds'
 
     ConsentBypassGrant:
       type: object
