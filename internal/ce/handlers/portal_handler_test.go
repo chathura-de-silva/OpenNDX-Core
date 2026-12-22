@@ -228,7 +228,7 @@ const consentRecordsDDL = `CREATE TABLE consent_records (
 	updated_at DATETIME NOT NULL,
 	pending_expires_at DATETIME,
 	grant_expires_at DATETIME,
-	grant_duration TEXT NOT NULL,
+	grant_duration_seconds INTEGER NOT NULL,
 	fields TEXT NOT NULL,
 	session_id TEXT,
 	consent_portal_url TEXT NOT NULL,
@@ -256,16 +256,16 @@ func insertConsentRecord(t *testing.T, db *gorm.DB, ownerID string, status model
 	now := time.Now().UTC()
 	expiresAt := now.Add(time.Hour)
 	record := &models.ConsentRecord{
-		ConsentID:        uuid.New(),
-		OwnerID:          ownerID,
-		AppID:            "app-a",
-		Status:           string(status),
-		Type:             string(models.TypeRealtime),
-		CreatedAt:        now,
-		UpdatedAt:        now,
-		GrantDuration:    string(models.DurationOneHour),
-		Fields:           []models.ConsentField{{FieldName: "person.fullName", SchemaID: "schema-1", Owner: models.OwnerCitizen}},
-		ConsentPortalURL: "http://consent.example.com",
+		ConsentID:            uuid.New(),
+		OwnerID:              ownerID,
+		AppID:                "app-a",
+		Status:               string(status),
+		Type:                 string(models.TypeRealtime),
+		CreatedAt:            now,
+		UpdatedAt:            now,
+		GrantDurationSeconds: models.DefaultGrantDurationSeconds,
+		Fields:               []models.ConsentField{{FieldName: "person.fullName", SchemaID: "schema-1", Owner: models.OwnerCitizen}},
+		ConsentPortalURL:     "http://consent.example.com",
 	}
 	switch status {
 	case models.StatusPending:
@@ -287,6 +287,23 @@ func putConsentAction(handler *PortalHandler, consentID, subject, action string)
 	w := httptest.NewRecorder()
 	handler.UpdateConsent(w, req)
 	return w
+}
+
+func TestPortalHandler_GetConsent_ReturnsGrantDurationSeconds(t *testing.T) {
+	handler, db := newDBPortalHandler(t)
+	record := insertConsentRecord(t, db, "owner-1", models.StatusPending)
+
+	req := httptest.NewRequest("GET", "/api/v1/consents/"+record.ConsentID.String(), nil)
+	req.SetPathValue("consentId", record.ConsentID.String())
+	req = req.WithContext(middleware.WithOwnerSubject(req.Context(), "owner-1"))
+	w := httptest.NewRecorder()
+	handler.GetConsent(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var response map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	assert.Equal(t, float64(3600), response["grantDurationSeconds"])
+	assert.NotContains(t, response, "grantDuration")
 }
 
 func TestPortalHandler_UpdateConsent_Revoke(t *testing.T) {

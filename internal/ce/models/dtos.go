@@ -33,14 +33,14 @@ type ConsentRequirement struct {
 	Fields  []ConsentField `json:"fields"`
 }
 
-// CreateConsentRequest defines the structure for creating a consent record
-// GrantDuration is optional - nil means not provided and will use default value
+// CreateConsentRequest defines the structure for creating a consent record.
+// GrantDurationSeconds is optional: nil means DefaultGrantDurationSeconds.
 type CreateConsentRequest struct {
-	AppID              string             `json:"appId"`
-	AppName            *string            `json:"appName,omitempty"`
-	ConsentRequirement ConsentRequirement `json:"consentRequirement"`
-	GrantDuration      *string            `json:"grantDuration,omitempty"`
-	ConsentType        *ConsentType       `json:"consentType,omitempty"`
+	AppID                string             `json:"appId"`
+	AppName              *string            `json:"appName,omitempty"`
+	ConsentRequirement   ConsentRequirement `json:"consentRequirement"`
+	GrantDurationSeconds *int64             `json:"grantDurationSeconds,omitempty"`
+	ConsentType          *ConsentType       `json:"consentType,omitempty"`
 }
 
 // ConsentPortalActionRequest defines the structure for consent portal interactions
@@ -62,18 +62,18 @@ type ConsentResponseInternalView struct {
 // ConsentResponsePortalView represents the user-facing consent object for the UI.
 // Uses rich field information for better UX in the consent portal
 type ConsentResponsePortalView struct {
-	ConsentID        string         `json:"consentId"`
-	AppID            string         `json:"appId"`
-	AppName          *string        `json:"appName"`
-	OwnerID          string         `json:"ownerId"`
-	Status           ConsentStatus  `json:"status"`
-	Type             ConsentType    `json:"type"`
-	GrantDuration    string         `json:"grantDuration"`
-	CreatedAt        time.Time      `json:"createdAt"`
-	UpdatedAt        time.Time      `json:"updatedAt"`
-	PendingExpiresAt *time.Time     `json:"pendingExpiresAt,omitempty"` // Only set while pending
-	GrantExpiresAt   *time.Time     `json:"grantExpiresAt,omitempty"`   // Only set once approved
-	Fields           []ConsentField `json:"fields"`                     // Rich field information with display names and descriptions
+	ConsentID            string         `json:"consentId"`
+	AppID                string         `json:"appId"`
+	AppName              *string        `json:"appName"`
+	OwnerID              string         `json:"ownerId"`
+	Status               ConsentStatus  `json:"status"`
+	Type                 ConsentType    `json:"type"`
+	GrantDurationSeconds int64          `json:"grantDurationSeconds"`
+	CreatedAt            time.Time      `json:"createdAt"`
+	UpdatedAt            time.Time      `json:"updatedAt"`
+	PendingExpiresAt     *time.Time     `json:"pendingExpiresAt,omitempty"` // Only set while pending
+	GrantExpiresAt       *time.Time     `json:"grantExpiresAt,omitempty"`   // Only set once approved
+	Fields               []ConsentField `json:"fields"`                     // Rich field information with display names and descriptions
 }
 
 // ConsentSummaryView is the compact row shown in the consent portal's list of an owner's consents.
@@ -135,17 +135,17 @@ func (cr *ConsentRecord) ToConsentSummaryView() ConsentSummaryView {
 // Returns rich field information including display names and descriptions for better UX
 func (cr *ConsentRecord) ToConsentResponsePortalView() ConsentResponsePortalView {
 	return ConsentResponsePortalView{
-		ConsentID:        cr.ConsentID.String(),
-		AppID:            cr.AppID,
-		AppName:          cr.AppName,
-		OwnerID:          cr.OwnerID,
-		Status:           ConsentStatus(cr.Status),
-		Type:             ConsentType(cr.Type),
-		GrantDuration:    cr.GrantDuration,
-		CreatedAt:        cr.CreatedAt,
-		UpdatedAt:        cr.UpdatedAt,
-		PendingExpiresAt: cr.PendingExpiresAt,
-		GrantExpiresAt:   cr.GrantExpiresAt,
-		Fields:           cr.Fields, // Now includes DisplayName, Description, and Owner for rich UI rendering
+		ConsentID:            cr.ConsentID.String(),
+		AppID:                cr.AppID,
+		AppName:              cr.AppName,
+		OwnerID:              cr.OwnerID,
+		Status:               ConsentStatus(cr.Status),
+		Type:                 ConsentType(cr.Type),
+		GrantDurationSeconds: cr.GrantDurationSeconds,
+		CreatedAt:            cr.CreatedAt,
+		UpdatedAt:            cr.UpdatedAt,
+		PendingExpiresAt:     cr.PendingExpiresAt,
+		GrantExpiresAt:       cr.GrantExpiresAt,
+		Fields:               cr.Fields, // Now includes DisplayName, Description, and Owner for rich UI rendering
 	}
 }

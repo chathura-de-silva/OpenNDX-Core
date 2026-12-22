@@ -36,18 +36,12 @@ const (
 	ActionRevoke  ConsentPortalAction = "revoke"
 )
 
-// GrantDuration represents the duration for which consent is granted
-type GrantDuration string
-
-// GrantDuration constants
+// How long an approved consent grants access, in seconds: a request may ask
+// for one minute to 30 days, and gets one hour when it doesn't ask.
 const (
-	DurationOneHour     GrantDuration = "PT1H"          // 1 hour
-	DurationSixHours    GrantDuration = "PT6H"          // 6 hours
-	DurationTwelveHours GrantDuration = "PT12H"         // 12 hours
-	DurationOneDay      GrantDuration = "P1D"           // 1 day
-	DurationSevenDays   GrantDuration = "P7D"           // 7 days
-	DurationThirtyDays  GrantDuration = "P30D"          // 30 days
-	DurationDefault     GrantDuration = DurationOneHour // default duration
+	MinGrantDurationSeconds     int64 = 60
+	MaxGrantDurationSeconds     int64 = 30 * 24 * 60 * 60
+	DefaultGrantDurationSeconds int64 = 60 * 60
 )
 
 // OwnerType represents the owner enum (matches PolicyDecisionPoint Owner type)

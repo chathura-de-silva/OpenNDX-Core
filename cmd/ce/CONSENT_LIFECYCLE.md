@@ -38,13 +38,13 @@ The response is `{consentId, status, consentPortalUrl, fields}`. `consentPortalU
 
 ## Durations
 
-| Setting         | Values                                        | Default    |
-| --------------- | --------------------------------------------- | ---------- |
-| `consentType`   | `realtime`, `offline`                         | `realtime` |
-| Pending timeout | 1 hour for `realtime`, 24 hours for `offline` |            |
-| `grantDuration` | `PT1H`, `PT6H`, `PT12H`, `P1D`, `P7D`, `P30D` | `PT1H`     |
+| Setting                | Values                                        | Default       |
+| ---------------------- | --------------------------------------------- | ------------- |
+| `consentType`          | `realtime`, `offline`                         | `realtime`    |
+| Pending timeout        | 1 hour for `realtime`, 24 hours for `offline` |               |
+| `grantDurationSeconds` | 60 to 2592000 (1 minute to 30 days)           | 3600 (1 hour) |
 
-The grant starts when the owner approves: `grantExpiresAt` is the approval time plus `grantDuration`. The Orchestration Engine sends no `grantDuration`, so consents it creates grant one hour of access.
+The grant starts when the owner approves: `grantExpiresAt` is the approval time plus `grantDurationSeconds`. A value outside the range fails with `400` and nothing is stored. The Orchestration Engine sends no `grantDurationSeconds`, so consents it creates grant one hour of access.
 
 ## Expiry
 
@@ -86,7 +86,7 @@ Signing keys are fetched from `idp.jwksURL` on the first portal call and cached 
 | `owner_id`, `app_id`, `app_name`                               | The data owner, the consumer application's `client_id`, and its display name. |
 | `status`, `type`                                               | See above.                                                                    |
 | `fields`                                                       | jsonb list of `{fieldName, schemaId, displayName, description, owner}`.       |
-| `grant_duration`, `grant_expires_at`                           | Requested duration, and the expiry set on approval.                           |
+| `grant_duration_seconds`, `grant_expires_at`                   | Requested duration, and the expiry set on approval.                           |
 | `pending_expires_at`                                           | Set while pending, cleared on a decision.                                     |
 | `consent_portal_url`, `updated_by`, `created_at`, `updated_at` |                                                                               |
 

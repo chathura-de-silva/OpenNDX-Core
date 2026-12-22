@@ -148,28 +148,25 @@ func (s *ConsentService) buildConsentRecord(req models.CreateConsentRequest) (*m
 	pendingTimeout := parsePendingTimeoutDuration(*req.ConsentType)
 	pendingExpiresAt := currentTime.Add(pendingTimeout)
 
-	return &models.ConsentRecord{
-		ConsentID:        consentID,
-		OwnerID:          req.ConsentRequirement.OwnerID,
-		AppID:            req.AppID,
-		AppName:          req.AppName,
-		Status:           string(models.StatusPending),
-		Type:             string(*req.ConsentType),
-		CreatedAt:        currentTime,
-		UpdatedAt:        currentTime,
-		GrantDuration:    string(getGrantDurationOrDefault((*models.GrantDuration)(req.GrantDuration))),
-		Fields:           req.ConsentRequirement.Fields,
-		ConsentPortalURL: fmt.Sprintf("%s?consentId=%s", s.consentPortalBaseURL, consentID.String()),
-		PendingExpiresAt: &pendingExpiresAt,
-	}, nil
-}
-
-// getGrantDurationOrDefault returns the provided grant duration or the default if empty
-func getGrantDurationOrDefault(grantDuration *models.GrantDuration) models.GrantDuration {
-	if grantDuration == nil || *grantDuration == "" {
-		return models.DurationDefault
+	grantDurationSeconds := models.DefaultGrantDurationSeconds
+	if req.GrantDurationSeconds != nil {
+		grantDurationSeconds = *req.GrantDurationSeconds
 	}
-	return *grantDuration
+
+	return &models.ConsentRecord{
+		ConsentID:            consentID,
+		OwnerID:              req.ConsentRequirement.OwnerID,
+		AppID:                req.AppID,
+		AppName:              req.AppName,
+		Status:               string(models.StatusPending),
+		Type:                 string(*req.ConsentType),
+		CreatedAt:            currentTime,
+		UpdatedAt:            currentTime,
+		GrantDurationSeconds: grantDurationSeconds,
+		Fields:               req.ConsentRequirement.Fields,
+		ConsentPortalURL:     fmt.Sprintf("%s?consentId=%s", s.consentPortalBaseURL, consentID.String()),
+		PendingExpiresAt:     &pendingExpiresAt,
+	}, nil
 }
 
 // GetConsentInternalView retrieves a consent record by ID or by (ownerID AND appID) and returns its internal view
@@ -386,7 +383,7 @@ func (s *ConsentService) UpdateConsentStatusByPortalAction(ctx context.Context, 
 	switch req.Action {
 	case models.ActionApprove:
 		updates["status"] = models.StatusApproved
-		updates["grant_expires_at"] = currentTime.Add(parseGrantDuration(models.GrantDuration(consentRecord.GrantDuration)))
+		updates["grant_expires_at"] = currentTime.Add(time.Duration(consentRecord.GrantDurationSeconds) * time.Second)
 	case models.ActionReject:
 		// Do not set GrantExpiresAt on rejection - only approval gets a grant expiry
 		updates["status"] = models.StatusRejected
@@ -410,26 +407,6 @@ func (s *ConsentService) UpdateConsentStatusByPortalAction(ctx context.Context, 
 	}
 
 	return nil
-}
-
-// parseGrantDuration parses the grant duration string into a time.Duration
-func parseGrantDuration(grantDuration models.GrantDuration) time.Duration {
-	switch grantDuration {
-	case models.DurationOneHour:
-		return time.Hour
-	case models.DurationSixHours:
-		return 6 * time.Hour
-	case models.DurationTwelveHours:
-		return 12 * time.Hour
-	case models.DurationOneDay:
-		return 24 * time.Hour
-	case models.DurationSevenDays:
-		return 7 * 24 * time.Hour
-	case models.DurationThirtyDays:
-		return 30 * 24 * time.Hour
-	default:
-		return time.Hour // Default to 1 hour if unrecognized
-	}
 }
 
 // parsePendingTimeoutDuration returns the pending timeout duration based on consent type
@@ -470,11 +447,10 @@ func validateCreateConsentRequest(req models.CreateConsentRequest) error {
 		return errors.New("appId is required")
 	}
 
-	// Validate grant duration if provided
-	if req.GrantDuration != nil && *req.GrantDuration != "" {
-		if !isValidGrantDuration(models.GrantDuration(*req.GrantDuration)) {
-			return fmt.Errorf("invalid grantDuration: %s", *req.GrantDuration)
-		}
+	if d := req.GrantDurationSeconds; d != nil &&
+		(*d < models.MinGrantDurationSeconds || *d > models.MaxGrantDurationSeconds) {
+		return fmt.Errorf("grantDurationSeconds must be between %d and %d",
+			models.MinGrantDurationSeconds, models.MaxGrantDurationSeconds)
 	}
 
 	if req.ConsentRequirement.OwnerID == "" {
@@ -495,21 +471,6 @@ func validateCreateConsentRequest(req models.CreateConsentRequest) error {
 	}
 
 	return nil
-}
-
-// isValidGrantDuration checks if a grant duration is valid
-func isValidGrantDuration(grantDuration models.GrantDuration) bool {
-	switch grantDuration {
-	case models.DurationOneHour,
-		models.DurationSixHours,
-		models.DurationTwelveHours,
-		models.DurationOneDay,
-		models.DurationSevenDays,
-		models.DurationThirtyDays:
-		return true
-	default:
-		return false
-	}
 }
 
 // isValidConsentPortalAction checks if a consent portal action is valid
