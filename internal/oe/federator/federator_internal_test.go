@@ -212,6 +212,40 @@ func TestExecute(t *testing.T) {
 		assert.EqualError(t, auditor.errs[0], "connection refused")
 	})
 
+	t.Run("reports the fields of a schema with no provider as null beside a fetched one", func(t *testing.T) {
+		// The fetch with a provider comes first, so its goroutine runs while the
+		// loop records the fetch without one; run with -race.
+		identityRegistry := &fakeProvider{resp: graphql.Response{Data: map[string]interface{}{
+			"person": map[string]interface{}{"fullName": "Jane Doe"},
+		}}}
+		auditor := &recordingAuditor{}
+		f, err := New(
+			fakeRegistry{"identity-registry-schema": identityRegistry},
+			compileSchema(t, `
+				type Query {
+					personInfo(nic: String!): PersonInfo
+				}
+				type PersonInfo {
+					fullName: String @sourceInfo(providerField: "person.fullName", schemaId: "identity-registry-schema")
+					birthDate: String @sourceInfo(providerField: "civilRecord.birthDate", schemaId: "civil-registry-schema")
+				}
+			`, personArgMappings),
+			auditor,
+		)
+		require.NoError(t, err)
+
+		resp := federate(context.Background(), f, graphql.Request{Query: `query { personInfo(nic: "123") { fullName birthDate } }`})
+
+		assert.Equal(t, map[string]interface{}{"fullName": "Jane Doe", "birthDate": nil}, resp.Data["personInfo"])
+		assert.Equal(t, []interface{}{map[string]interface{}{
+			"message":    "Failed to fetch data from provider for schema civil-registry-schema",
+			"path":       []any{"personInfo", "birthDate"},
+			"extensions": map[string]interface{}{"code": errors.CodeProviderError},
+		}}, resp.Errors)
+		require.Len(t, auditor.fetches, 1, "only a fetch sent to a provider is audited")
+		assert.Equal(t, "identity-registry-schema", auditor.fetches[0].SchemaID)
+	})
+
 	t.Run("rejects a plan without fetches", func(t *testing.T) {
 		identityRegistry := &fakeProvider{}
 		f, err := New(fakeRegistry{"identity-registry-schema": identityRegistry}, compileSchema(t, personSchemaSDL, personArgMappings), nil)
