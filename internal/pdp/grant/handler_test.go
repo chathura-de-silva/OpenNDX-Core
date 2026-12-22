@@ -55,9 +55,9 @@ func TestHandler_RevokeAccessGrant(t *testing.T) {
 	insertField(t, db, "schema-123", "person.email", true, false)
 
 	grants, err := handler.service.CreateAccessGrants(&AccessGrantCreateRequest{
-		ApplicationID: "app-123",
-		GrantDuration: GrantDurationTypeOneMonth,
-		Records:       []AccessGrantCreateRequestRecord{{FieldName: "person.email", SchemaID: "schema-123"}},
+		ApplicationID:        "app-123",
+		GrantDurationSeconds: thirtyDays,
+		Records:              []AccessGrantCreateRequestRecord{{FieldName: "person.email", SchemaID: "schema-123"}},
 	})
 	require.NoError(t, err)
 	grantID := grants.Records[0].ID
@@ -101,7 +101,7 @@ func TestHandler_ConsentBypassGrants(t *testing.T) {
 		return serve(http.MethodPost, "/api/v1/policy/grants", body, handler.CreateAccessGrants)
 	}
 	bypass := func(field, legalBasis string) *httptest.ResponseRecorder {
-		return grant(`{"applicationId":"police","grantDuration":"30d","consentBypass":true,"legalBasis":"` + legalBasis +
+		return grant(`{"applicationId":"police","grantDurationSeconds":2592000,"consentBypass":true,"legalBasis":"` + legalBasis +
 			`","records":[{"schemaId":"schema-123","fieldName":"` + field + `"}]}`)
 	}
 
@@ -118,7 +118,7 @@ func TestHandler_ConsentBypassGrants(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, bypass("person.name", "Police Act s.12").Code, "allowlist field asks for no consent")
 	assert.Equal(t, http.StatusNotFound, bypass("person.missing", "Police Act s.12").Code)
 	assert.Equal(t, http.StatusBadRequest,
-		grant(`{"applicationId":"police","grantDuration":"30d","legalBasis":"Police Act s.12",`+
+		grant(`{"applicationId":"police","grantDurationSeconds":2592000,"legalBasis":"Police Act s.12",`+
 			`"records":[{"schemaId":"schema-123","fieldName":"person.nic"}]}`).Code,
 		"legal basis on a plain grant")
 
@@ -146,9 +146,9 @@ func TestHandler_ListAccessGrants(t *testing.T) {
 	insertField(t, db, "schema-123", "person.email", true, false)
 	for _, applicationID := range []string{"app-123", "app-456"} {
 		_, err := handler.service.CreateAccessGrants(&AccessGrantCreateRequest{
-			ApplicationID: applicationID,
-			GrantDuration: GrantDurationTypeOneMonth,
-			Records:       []AccessGrantCreateRequestRecord{{FieldName: "person.email", SchemaID: "schema-123"}},
+			ApplicationID:        applicationID,
+			GrantDurationSeconds: thirtyDays,
+			Records:              []AccessGrantCreateRequestRecord{{FieldName: "person.email", SchemaID: "schema-123"}},
 		})
 		require.NoError(t, err)
 	}
@@ -186,8 +186,8 @@ func TestHandler_CreateAccessGrants(t *testing.T) {
 		{
 			name: "Grant access successfully",
 			requestBody: AccessGrantCreateRequest{
-				ApplicationID: "app-123",
-				GrantDuration: GrantDurationTypeOneMonth,
+				ApplicationID:        "app-123",
+				GrantDurationSeconds: thirtyDays,
 				Records: []AccessGrantCreateRequestRecord{
 					{
 						FieldName: "person.fullName",
@@ -210,8 +210,8 @@ func TestHandler_CreateAccessGrants(t *testing.T) {
 		{
 			name: "Field not found",
 			requestBody: AccessGrantCreateRequest{
-				ApplicationID: "app-123",
-				GrantDuration: GrantDurationTypeOneMonth,
+				ApplicationID:        "app-123",
+				GrantDurationSeconds: thirtyDays,
 				Records: []AccessGrantCreateRequestRecord{
 					{
 						FieldName: "person.nonexistent",
@@ -230,26 +230,26 @@ func TestHandler_CreateAccessGrants(t *testing.T) {
 		{
 			name: "Missing application ID",
 			requestBody: AccessGrantCreateRequest{
-				ApplicationID: "",
-				GrantDuration: GrantDurationTypeOneMonth,
-				Records:       []AccessGrantCreateRequestRecord{},
+				ApplicationID:        "",
+				GrantDurationSeconds: thirtyDays,
+				Records:              []AccessGrantCreateRequestRecord{},
 			},
 			expectedStatus: http.StatusBadRequest,
 		},
 		{
 			name: "No records",
 			requestBody: AccessGrantCreateRequest{
-				ApplicationID: "app-123",
-				GrantDuration: GrantDurationTypeOneMonth,
-				Records:       []AccessGrantCreateRequestRecord{},
+				ApplicationID:        "app-123",
+				GrantDurationSeconds: thirtyDays,
+				Records:              []AccessGrantCreateRequestRecord{},
 			},
 			expectedStatus: http.StatusOK,
 		},
 		{
 			name: "Invalid grant duration",
 			requestBody: AccessGrantCreateRequest{
-				ApplicationID: "app-123",
-				GrantDuration: "invalid-duration", // Invalid grant duration
+				ApplicationID:        "app-123",
+				GrantDurationSeconds: MinGrantDurationSeconds - 1,
 				Records: []AccessGrantCreateRequestRecord{
 					{
 						FieldName: "person.fullName",

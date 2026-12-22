@@ -29,11 +29,11 @@ func bypassRequest(app string, fields ...string) *AccessGrantCreateRequest {
 		records = append(records, AccessGrantCreateRequestRecord{SchemaID: "s1", FieldName: field})
 	}
 	return &AccessGrantCreateRequest{
-		ApplicationID: app,
-		Records:       records,
-		GrantDuration: GrantDurationTypeOneMonth,
-		ConsentBypass: true,
-		LegalBasis:    "Police Act s.12",
+		ApplicationID:        app,
+		Records:              records,
+		GrantDurationSeconds: thirtyDays,
+		ConsentBypass:        true,
+		LegalBasis:           "Police Act s.12",
 	}
 }
 
@@ -44,9 +44,9 @@ func grantBypass(t *testing.T, service *Service, app string, fields ...string) [
 	return resp.Records
 }
 
-func grantPlain(t *testing.T, service *Service, app string, duration GrantDurationType, field string) AccessGrantResponse {
+func grantPlain(t *testing.T, service *Service, app string, seconds int64, field string) AccessGrantResponse {
 	t.Helper()
-	resp, err := service.CreateAccessGrants(plainRequest(app, duration, AccessGrantCreateRequestRecord{SchemaID: "s1", FieldName: field}))
+	resp, err := service.CreateAccessGrants(plainRequest(app, seconds, AccessGrantCreateRequestRecord{SchemaID: "s1", FieldName: field}))
 	require.NoError(t, err)
 	return resp.Records[0]
 }
@@ -60,9 +60,7 @@ func TestConsentBypass_CreatesBypassGrants(t *testing.T) {
 		assert.Equal(t, GrantStatusActive, grant.Status)
 		assert.True(t, grant.ConsentBypass)
 		assert.Equal(t, "Police Act s.12", *grant.LegalBasis)
-		expiresAt, err := time.Parse(time.RFC3339, grant.ExpiresAt)
-		require.NoError(t, err)
-		assert.WithinDuration(t, time.Now().AddDate(0, 1, 0), expiresAt, 5*time.Second)
+		assert.Equal(t, time.Duration(thirtyDays)*time.Second, grantLength(t, grant))
 	}
 
 	got, err := service.GetAccessGrant(grants[0].ID)
@@ -85,7 +83,7 @@ func TestConsentBypass_Validation(t *testing.T) {
 		"no legal basis":        {func(r *AccessGrantCreateRequest) { r.LegalBasis = " " }, ErrInvalidGrantRequest},
 		"legal basis for plain": {func(r *AccessGrantCreateRequest) { r.ConsentBypass = false }, ErrInvalidGrantRequest},
 		"no application":        {func(r *AccessGrantCreateRequest) { r.ApplicationID = "" }, ErrInvalidGrantRequest},
-		"bad duration":          {func(r *AccessGrantCreateRequest) { r.GrantDuration = "7d" }, ErrInvalidGrantRequest},
+		"bad duration":          {func(r *AccessGrantCreateRequest) { r.GrantDurationSeconds = 0 }, ErrInvalidGrantRequest},
 		"unknown field":         {func(r *AccessGrantCreateRequest) { r.Records[0].FieldName = "nope" }, ErrFieldNotFound},
 		"allowlist field":       {func(r *AccessGrantCreateRequest) { r.Records[0].FieldName = "allowlist" }, ErrInvalidGrantRequest},
 		"open field":            {func(r *AccessGrantCreateRequest) { r.Records[0].FieldName = "open" }, ErrInvalidGrantRequest},
@@ -112,7 +110,7 @@ func TestConsentBypass_PlainGrantsLeaveBypassGrantsAlone(t *testing.T) {
 	grant := grantBypass(t, service, "police", "allowlist_consent")[0]
 
 	// Renewing or creating plain access must not touch the bypass grant's expiry.
-	plain := grantPlain(t, service, "police", GrantDurationTypeOneYear, "allowlist_consent")
+	plain := grantPlain(t, service, "police", oneYear, "allowlist_consent")
 	assert.NotEqual(t, grant.ID, plain.ID)
 	assert.False(t, plain.ConsentBypass)
 
@@ -131,7 +129,7 @@ func TestConsentBypass_RenewalUpdatesTheGrant(t *testing.T) {
 	first := grantBypass(t, service, "police", "consent")[0]
 
 	req := bypassRequest("police", "consent")
-	req.GrantDuration = GrantDurationTypeOneYear
+	req.GrantDurationSeconds = oneYear
 	req.LegalBasis = "Police Act s.14"
 	resp, err := service.CreateAccessGrants(req)
 	require.NoError(t, err)
@@ -139,7 +137,5 @@ func TestConsentBypass_RenewalUpdatesTheGrant(t *testing.T) {
 
 	assert.Equal(t, first.ID, renewed.ID, "the active bypass grant is renewed, not duplicated")
 	assert.Equal(t, "Police Act s.14", *renewed.LegalBasis)
-	expiresAt, err := time.Parse(time.RFC3339, renewed.ExpiresAt)
-	require.NoError(t, err)
-	assert.WithinDuration(t, time.Now().AddDate(1, 0, 0), expiresAt, 5*time.Second)
+	assert.Equal(t, 365*24*time.Hour, grantLength(t, renewed))
 }

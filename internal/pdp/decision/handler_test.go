@@ -80,8 +80,8 @@ func TestHandler_GetPolicyDecision(t *testing.T) {
 
 	// Update allow list for authorized field
 	updateReq := grant.AccessGrantCreateRequest{
-		ApplicationID: "app-123",
-		GrantDuration: grant.GrantDurationTypeOneMonth,
+		ApplicationID:        "app-123",
+		GrantDurationSeconds: thirtyDays,
 		Records: []grant.AccessGrantCreateRequestRecord{
 			{
 				FieldName: "person.fullName",
@@ -247,8 +247,8 @@ func TestHandler_GetPolicyDecision(t *testing.T) {
 			// Setup: Update allow list for consent-required test case before making the request
 			if tt.name == "Consent required - restricted field in allow list" {
 				updateReq := grant.AccessGrantCreateRequest{
-					ApplicationID: "app-123",
-					GrantDuration: grant.GrantDurationTypeOneMonth,
+					ApplicationID:        "app-123",
+					GrantDurationSeconds: thirtyDays,
 					Records: []grant.AccessGrantCreateRequestRecord{
 						{
 							FieldName: "person.nic",

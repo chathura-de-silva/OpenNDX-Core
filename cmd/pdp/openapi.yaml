@@ -161,7 +161,7 @@ paths:
         '400':
           description: |
             Invalid body, missing applicationId, record without schemaId or
-            fieldName, or unknown grantDuration. For consent bypass: missing
+            fieldName, or grantDurationSeconds missing or outside allowed range. For consent bypass: missing
             legalBasis, or a field that doesn't require consent. A legalBasis
             without consentBypass is also rejected.
             Nothing is written.
@@ -658,18 +658,23 @@ components:
       type: object
       required:
         - applicationId
-        - grantDuration
+        - grantDurationSeconds
         - records
       properties:
         applicationId:
           type: string
           description: OIDC client_id of the application being granted access
           example: "passport-app"
-        grantDuration:
-          type: string
-          enum: [ "30d", "365d" ]
-          description: How long the grants last, from the time of the call
-          example: "30d"
+        grantDurationSeconds:
+          type: integer
+          format: int64
+          minimum: 3600
+          maximum: 31536000
+          description: |
+            How long the grants last, in seconds from the time of the call:
+            from one hour to 365 days. The expiry is exactly this many seconds
+            later, so 2592000 is 30 days.
+          example: 2592000
         records:
           type: array
           description: Fields to grant access to

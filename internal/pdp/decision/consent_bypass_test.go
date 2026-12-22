@@ -47,22 +47,22 @@ func grantBypass(t *testing.T, service testService, app string, fields ...string
 		records = append(records, grant.AccessGrantCreateRequestRecord{SchemaID: "s1", FieldName: field})
 	}
 	resp, err := service.CreateAccessGrants(&grant.AccessGrantCreateRequest{
-		ApplicationID: app,
-		Records:       records,
-		GrantDuration: grant.GrantDurationTypeOneMonth,
-		ConsentBypass: true,
-		LegalBasis:    "Police Act s.12",
+		ApplicationID:        app,
+		Records:              records,
+		GrantDurationSeconds: thirtyDays,
+		ConsentBypass:        true,
+		LegalBasis:           "Police Act s.12",
 	})
 	require.NoError(t, err)
 	return resp.Records
 }
 
-func grantPlain(t *testing.T, service testService, app string, duration grant.GrantDurationType, field string) grant.AccessGrantResponse {
+func grantPlain(t *testing.T, service testService, app string, seconds int64, field string) grant.AccessGrantResponse {
 	t.Helper()
 	resp, err := service.CreateAccessGrants(&grant.AccessGrantCreateRequest{
-		ApplicationID: app,
-		GrantDuration: duration,
-		Records:       []grant.AccessGrantCreateRequestRecord{{SchemaID: "s1", FieldName: field}},
+		ApplicationID:        app,
+		GrantDurationSeconds: seconds,
+		Records:              []grant.AccessGrantCreateRequestRecord{{SchemaID: "s1", FieldName: field}},
 	})
 	require.NoError(t, err)
 	return resp.Records[0]
@@ -103,7 +103,7 @@ func TestConsentBypass_Revoke(t *testing.T) {
 	service, _ := newBypassService(t)
 
 	// The application is also allow-listed for the allowlist_consent field.
-	grantPlain(t, service, "police", grant.GrantDurationTypeOneMonth, "allowlist_consent")
+	grantPlain(t, service, "police", thirtyDays, "allowlist_consent")
 	bypass := grantBypass(t, service, "police", "allowlist_consent")[0]
 	assert.Equal(t, withField(bypassed, "allowlist_consent"), decideField(t, service, "police", "allowlist_consent"))
 
@@ -125,14 +125,14 @@ func TestConsentBypass_Expiry(t *testing.T) {
 	assert.Equal(t, "expired", decideField(t, service, "police", "allowlist_consent").Outcome)
 
 	// With a plain grant too, the plain grant applies once the bypass expires.
-	grantPlain(t, service, "police", grant.GrantDurationTypeOneMonth, "allowlist_consent")
+	grantPlain(t, service, "police", thirtyDays, "allowlist_consent")
 	assert.Equal(t, "consent_required", decideField(t, service, "police", "allowlist_consent").Outcome)
 }
 
 func TestConsentBypass_BypassGrantWinsOverPlainGrant(t *testing.T) {
 	service, _ := newBypassService(t)
 	grantBypass(t, service, "police", "allowlist_consent")
-	grantPlain(t, service, "police", grant.GrantDurationTypeOneYear, "allowlist_consent")
+	grantPlain(t, service, "police", oneYear, "allowlist_consent")
 
 	// The bypass grant still wins while it is unexpired.
 	assert.Equal(t, withField(bypassed, "allowlist_consent"), decideField(t, service, "police", "allowlist_consent"))

@@ -4,6 +4,7 @@
 package grant
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,24 +31,22 @@ func (s GrantStatus) IsValid() bool {
 	return false
 }
 
-// GrantDurationType represents the grant type enum
-type GrantDurationType string
-
+// The range a grant's length must fall in, in seconds: from one hour to 365
+// days.
 const (
-	GrantDurationTypeOneMonth GrantDurationType = "30d"
-	GrantDurationTypeOneYear  GrantDurationType = "365d"
+	MinGrantDurationSeconds int64 = 60 * 60
+	MaxGrantDurationSeconds int64 = 365 * 24 * 60 * 60
 )
 
-// ExpiresAt returns when a grant of this duration starting at from expires,
-// or false for an unknown duration.
-func (d GrantDurationType) ExpiresAt(from time.Time) (time.Time, bool) {
-	switch d {
-	case GrantDurationTypeOneMonth:
-		return from.AddDate(0, 1, 0), true
-	case GrantDurationTypeOneYear:
-		return from.AddDate(1, 0, 0), true
+// grantExpiresAt returns when a grant of the given length starting at from
+// expires. The length is checked before it is converted, so it can't overflow
+// a time.Duration.
+func grantExpiresAt(from time.Time, seconds int64) (time.Time, error) {
+	if seconds < MinGrantDurationSeconds || seconds > MaxGrantDurationSeconds {
+		return time.Time{}, fmt.Errorf("%w: grantDurationSeconds must be between %d and %d",
+			ErrInvalidGrantRequest, MinGrantDurationSeconds, MaxGrantDurationSeconds)
 	}
-	return time.Time{}, false
+	return from.Add(time.Duration(seconds) * time.Second), nil
 }
 
 // AccessGrant represents the access_grants table: one application's access to

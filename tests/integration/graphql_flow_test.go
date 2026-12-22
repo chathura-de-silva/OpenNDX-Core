@@ -374,7 +374,7 @@ func updatePDPAllowlist(t *testing.T, appID, schemaID, fieldName string) {
 				"schemaId":  schemaID,
 			},
 		},
-		"grantDuration": "30d",
+		"grantDurationSeconds": 2592000,
 	}
 	allowListData, err := json.Marshal(allowListReq)
 	require.NoError(t, err)

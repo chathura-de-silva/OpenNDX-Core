@@ -21,6 +21,12 @@ import (
 
 // testService decides on the fields and grants in db, and grants access to
 // set up the decisions.
+// Grant lengths the tests use, in seconds.
+const (
+	thirtyDays int64 = 30 * 24 * 60 * 60
+	oneYear    int64 = 365 * 24 * 60 * 60
+)
+
 type testService struct {
 	*decision.Service
 	grants *grant.Service
@@ -57,8 +63,8 @@ func TestService_RevokeAccessGrant(t *testing.T) {
 	grantIDs := map[string]string{}
 	for _, applicationID := range []string{"app-123", "app-456"} {
 		resp, err := service.CreateAccessGrants(&grant.AccessGrantCreateRequest{
-			ApplicationID: applicationID,
-			GrantDuration: grant.GrantDurationTypeOneMonth,
+			ApplicationID:        applicationID,
+			GrantDurationSeconds: thirtyDays,
 			Records: []grant.AccessGrantCreateRequestRecord{
 				{FieldName: "person.email", SchemaID: "schema-123"},
 			},
@@ -84,9 +90,9 @@ func TestService_RevokeAccessGrant(t *testing.T) {
 
 	// Granting again after a revoke creates a new active grant.
 	_, err = service.CreateAccessGrants(&grant.AccessGrantCreateRequest{
-		ApplicationID: "app-123",
-		GrantDuration: grant.GrantDurationTypeOneMonth,
-		Records:       []grant.AccessGrantCreateRequestRecord{{FieldName: "person.email", SchemaID: "schema-123"}},
+		ApplicationID:        "app-123",
+		GrantDurationSeconds: thirtyDays,
+		Records:              []grant.AccessGrantCreateRequestRecord{{FieldName: "person.email", SchemaID: "schema-123"}},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "allow", decide("app-123")[0].Outcome)
@@ -187,8 +193,8 @@ func TestService_GetPolicyDecision_EdgeCases(t *testing.T) {
 
 		// Add to allow list
 		updateReq := &grant.AccessGrantCreateRequest{
-			ApplicationID: "app-123",
-			GrantDuration: grant.GrantDurationTypeOneMonth,
+			ApplicationID:        "app-123",
+			GrantDurationSeconds: thirtyDays,
 			Records: []grant.AccessGrantCreateRequestRecord{
 				{
 					FieldName: "field1",
@@ -250,8 +256,8 @@ func TestService_GetPolicyDecision_EdgeCases(t *testing.T) {
 
 		// Add both to allow list
 		updateReq := &grant.AccessGrantCreateRequest{
-			ApplicationID: "app-123",
-			GrantDuration: grant.GrantDurationTypeOneMonth,
+			ApplicationID:        "app-123",
+			GrantDurationSeconds: thirtyDays,
 			Records: []grant.AccessGrantCreateRequestRecord{
 				{FieldName: "field1", SchemaID: "schema-1"},
 				{FieldName: "field2", SchemaID: "schema-2"},
@@ -352,8 +358,8 @@ func TestService_GetPolicyDecision_EdgeCases(t *testing.T) {
 
 		// Add to allow list
 		updateReq := &grant.AccessGrantCreateRequest{
-			ApplicationID: "app-123",
-			GrantDuration: grant.GrantDurationTypeOneMonth,
+			ApplicationID:        "app-123",
+			GrantDurationSeconds: thirtyDays,
 			Records: []grant.AccessGrantCreateRequestRecord{
 				{
 					FieldName: "field1",
@@ -434,8 +440,8 @@ func TestService_GetPolicyDecision_EdgeCases(t *testing.T) {
 
 		// Add authorized field to allow list
 		updateReq1 := &grant.AccessGrantCreateRequest{
-			ApplicationID: "app-123",
-			GrantDuration: grant.GrantDurationTypeOneMonth,
+			ApplicationID:        "app-123",
+			GrantDurationSeconds: thirtyDays,
 			Records: []grant.AccessGrantCreateRequestRecord{
 				{FieldName: "authorized", SchemaID: "schema-123"},
 			},

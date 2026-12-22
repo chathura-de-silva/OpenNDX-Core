@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAccessGrant_ToResponse(t *testing.T) {
@@ -51,19 +52,40 @@ func TestAccessGrant_ToResponse_ConsentBypass(t *testing.T) {
 	assert.Equal(t, &legalBasis, response.LegalBasis)
 }
 
-func TestGrantDurationType_ExpiresAt(t *testing.T) {
+func TestGrantExpiresAt(t *testing.T) {
+	// 31 January: a calendar month would end on 3 March, 30 days end on 2 March.
 	from := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
 
-	got, ok := GrantDurationTypeOneMonth.ExpiresAt(from)
-	assert.True(t, ok)
-	assert.Equal(t, from.AddDate(0, 1, 0), got)
+	valid := map[string]struct {
+		seconds int64
+		want    time.Time
+	}{
+		"minimum":     {3600, time.Date(2026, 1, 31, 13, 0, 0, 0, time.UTC)},
+		"thirty days": {2592000, time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)},
+		"maximum":     {31536000, time.Date(2027, 1, 31, 12, 0, 0, 0, time.UTC)},
+	}
+	for name, tc := range valid {
+		t.Run(name, func(t *testing.T) {
+			got, err := grantExpiresAt(from, tc.seconds)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 
-	got, ok = GrantDurationTypeOneYear.ExpiresAt(from)
-	assert.True(t, ok)
-	assert.Equal(t, from.AddDate(1, 0, 0), got)
-
-	_, ok = GrantDurationType("7d").ExpiresAt(from)
-	assert.False(t, ok)
+	for name, seconds := range map[string]int64{
+		"zero":          0,
+		"negative":      -3600,
+		"below minimum": 3599,
+		"above maximum": 31536001,
+		"overflow":      1 << 62,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := grantExpiresAt(from, seconds)
+			assert.ErrorIs(t, err, ErrInvalidGrantRequest)
+			assert.EqualError(t, err,
+				"invalid access grant request: grantDurationSeconds must be between 3600 and 31536000")
+		})
+	}
 }
 
 func TestGrantStatus_IsValid(t *testing.T) {

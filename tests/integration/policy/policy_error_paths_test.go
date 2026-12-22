@@ -167,7 +167,7 @@ func TestPolicy_CreateAccessGrants_FieldNotFound(t *testing.T) {
 				SchemaID:  "nonexistent-schema",
 			},
 		},
-		GrantDuration: "30d",
+		GrantDurationSeconds: 2592000,
 	}
 
 	reqBody, err := json.Marshal(req)
@@ -232,8 +232,8 @@ func TestPolicy_CreateAccessGrants_InvalidGrantDuration(t *testing.T) {
 
 	// Try to grant with invalid grant duration
 	updateReq := AccessGrantCreateRequest{
-		ApplicationID: "app-123",
-		GrantDuration: "invalid-duration",
+		ApplicationID:        "app-123",
+		GrantDurationSeconds: 59, // below the one-hour minimum
 		Records: []AccessGrantCreateRequestRecord{
 			{
 				FieldName: "field1",
@@ -287,8 +287,8 @@ func TestPolicy_GetPolicyDecision_ExpiredAccess(t *testing.T) {
 
 	// Grant access
 	updateReq := AccessGrantCreateRequest{
-		ApplicationID: appID,
-		GrantDuration: "30d",
+		ApplicationID:        appID,
+		GrantDurationSeconds: 2592000,
 		Records: []AccessGrantCreateRequestRecord{
 			{
 				FieldName: fieldName,

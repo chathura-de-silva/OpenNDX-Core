@@ -9,18 +9,18 @@ type AccessGrantCreateRequestRecord struct {
 	SchemaID  string `json:"schemaId"`
 }
 
-// AccessGrantCreateRequest grants one application access to fields for a
-// duration. A field the application already holds an active grant of the same
-// kind for has that grant renewed.
+// AccessGrantCreateRequest grants one application access to fields for
+// GrantDurationSeconds from the time of the call. A field the application
+// already holds an active grant of the same kind for has that grant renewed.
 //
 // With ConsentBypass set, the grants are consent bypass grants: LegalBasis is
 // required, and every field must ask for the owner's consent.
 type AccessGrantCreateRequest struct {
-	ApplicationID string                           `json:"applicationId"`
-	Records       []AccessGrantCreateRequestRecord `json:"records"`
-	GrantDuration GrantDurationType                `json:"grantDuration"`
-	ConsentBypass bool                             `json:"consentBypass,omitempty"`
-	LegalBasis    string                           `json:"legalBasis,omitempty"`
+	ApplicationID        string                           `json:"applicationId"`
+	Records              []AccessGrantCreateRequestRecord `json:"records"`
+	GrantDurationSeconds int64                            `json:"grantDurationSeconds"`
+	ConsentBypass        bool                             `json:"consentBypass,omitempty"`
+	LegalBasis           string                           `json:"legalBasis,omitempty"`
 }
 
 // AccessGrantResponse is one access grant.
