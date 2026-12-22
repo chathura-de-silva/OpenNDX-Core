@@ -91,7 +91,7 @@ func TestCreateConsent_Success(t *testing.T) {
 
 	// Prepare request
 	appName := "Test App"
-	grantDuration := "P1Y"
+	grantDurationSeconds := int64(2592000)
 	consentType := TypeRealtime
 
 	request := &CreateConsentRequest{
@@ -110,8 +110,8 @@ func TestCreateConsent_Success(t *testing.T) {
 				},
 			},
 		},
-		GrantDuration: &grantDuration,
-		ConsentType:   &consentType,
+		GrantDurationSeconds: &grantDurationSeconds,
+		ConsentType:          &consentType,
 	}
 
 	// Call CreateConsent
@@ -303,8 +303,8 @@ func TestCreateConsent_WithAllOptionalFields(t *testing.T) {
 		if request.AppName == nil {
 			t.Error("Expected AppName to be present")
 		}
-		if request.GrantDuration == nil {
-			t.Error("Expected GrantDuration to be present")
+		if request.GrantDurationSeconds == nil || *request.GrantDurationSeconds != 2592000 {
+			t.Errorf("Expected grantDurationSeconds 2592000, got %v", request.GrantDurationSeconds)
 		}
 		if request.ConsentType == nil {
 			t.Error("Expected ConsentType to be present")
@@ -324,14 +324,14 @@ func TestCreateConsent_WithAllOptionalFields(t *testing.T) {
 	client := NewCEServiceClient(server.URL)
 
 	appName := "Test App"
-	grantDuration := "P1Y"
+	grantDurationSeconds := int64(2592000)
 	consentType := TypeRealtime
 
 	request := &CreateConsentRequest{
-		AppID:         "test-app-id",
-		AppName:       &appName,
-		GrantDuration: &grantDuration,
-		ConsentType:   &consentType,
+		AppID:                "test-app-id",
+		AppName:              &appName,
+		GrantDurationSeconds: &grantDurationSeconds,
+		ConsentType:          &consentType,
 		ConsentRequirement: ConsentRequirement{
 			Owner:   OwnerCitizen,
 			OwnerID: "citizen-123",
@@ -368,8 +368,8 @@ func TestCreateConsent_WithMinimalFields(t *testing.T) {
 		if request.AppName != nil {
 			t.Error("Expected AppName to be nil")
 		}
-		if request.GrantDuration != nil {
-			t.Error("Expected GrantDuration to be nil")
+		if request.GrantDurationSeconds != nil {
+			t.Error("Expected GrantDurationSeconds to be nil")
 		}
 		if request.ConsentType != nil {
 			t.Error("Expected ConsentType to be nil")
