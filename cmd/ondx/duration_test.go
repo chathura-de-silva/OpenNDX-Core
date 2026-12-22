@@ -29,6 +29,7 @@ func TestParseGrantDuration(t *testing.T) {
 
 	for _, input := range []string{
 		"", "abc", "d", "30", "1.5d", "0d", "-1d", "0s", "-1h", "500ms", "1500ms", "99999999999999y",
+		"-281474976710655d", "-292471208677y",
 	} {
 		t.Run("invalid "+input, func(t *testing.T) {
 			_, err := parseGrantDuration(input)

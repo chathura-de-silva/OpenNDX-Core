@@ -35,7 +35,9 @@ func parseGrantDuration(s string) (int64, error) {
 	var d time.Duration
 	if unit != 0 {
 		n, err := strconv.ParseInt(s[:len(s)-1], 10, 64)
-		if err != nil || n > math.MaxInt64/int64(unit) {
+		// Bound n on both sides: a large negative count would otherwise
+		// wrap around to a positive duration.
+		if err != nil || n <= 0 || n > math.MaxInt64/int64(unit) {
 			return 0, invalid
 		}
 		d = time.Duration(n) * unit
