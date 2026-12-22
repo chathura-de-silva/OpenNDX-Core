@@ -20,14 +20,14 @@ type ConsentRequirement struct {
 	Fields  []ConsentField `json:"fields"`
 }
 
-// CreateConsentRequest defines the structure for creating a consent record
-// GrantDuration is optional - nil means not provided and will use default value
+// CreateConsentRequest defines the structure for creating a consent record.
+// GrantDurationSeconds is optional: nil leaves the Consent Engine's default.
 type CreateConsentRequest struct {
-	AppID              string             `json:"appId"`
-	AppName            *string            `json:"appName,omitempty"`
-	ConsentRequirement ConsentRequirement `json:"consentRequirement"`
-	GrantDuration      *string            `json:"grantDuration,omitempty"`
-	ConsentType        *ConsentType       `json:"consentType,omitempty"`
+	AppID                string             `json:"appId"`
+	AppName              *string            `json:"appName,omitempty"`
+	ConsentRequirement   ConsentRequirement `json:"consentRequirement"`
+	GrantDurationSeconds *int64             `json:"grantDurationSeconds,omitempty"`
+	ConsentType          *ConsentType       `json:"consentType,omitempty"`
 }
 
 // ConsentResponseInternalView represents a simplified consent response structure for Internal API Responses
