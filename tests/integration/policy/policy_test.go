@@ -89,9 +89,9 @@ type AccessGrantCreateRequestRecord struct {
 }
 
 type AccessGrantCreateRequest struct {
-	ApplicationID string                           `json:"applicationId"`
-	Records       []AccessGrantCreateRequestRecord `json:"records"`
-	GrantDuration string                           `json:"grantDuration"`
+	ApplicationID        string                           `json:"applicationId"`
+	Records              []AccessGrantCreateRequestRecord `json:"records"`
+	GrantDurationSeconds int64                            `json:"grantDurationSeconds"`
 }
 
 type AccessGrant struct {
@@ -275,7 +275,7 @@ func TestPolicy_AccessGrants(t *testing.T) {
 				SchemaID:  schemaID,
 			},
 		},
-		GrantDuration: "30d", // Valid grant duration: "30d" or "365d"
+		GrantDurationSeconds: 2592000, // 30 days
 	}
 
 	updateBody, err := json.Marshal(updateReq)
@@ -378,7 +378,7 @@ func TestPolicy_GetPolicyDecision(t *testing.T) {
 				SchemaID:  schemaID,
 			},
 		},
-		GrantDuration: "30d", // Valid grant duration: "30d" or "365d"
+		GrantDurationSeconds: 2592000, // 30 days
 	}
 
 	allowListBody, err := json.Marshal(allowListReq)

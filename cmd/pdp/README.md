@@ -71,18 +71,18 @@ The service checks the file at startup and exits with an error naming the bad ke
 
 Full request and response schemas: [openapi.yaml](openapi.yaml). Success bodies are the bare resource and errors are `{"error": "<message>"}`.
 
-| Method and path                                                             | Purpose                                                                                                            |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `POST /api/v1/policy/decide`                                                | Authorization decision for an application and a list of fields                                                     |
-| `GET /api/v1/policy/fields?schemaId=`                                       | List field policies, optionally for one schema                                                                     |
-| `POST /api/v1/policy/fields`                                                | Sync a schema's field policies (`201`)                                                                             |
-| `PATCH /api/v1/policy/fields/{id}`                                          | Edit `displayName`, `description`, `requiresAllowlist` or `requiresConsent`                                        |
-| `DELETE /api/v1/policy/fields/{id}`                                         | Delete a field policy and its grants (`204`)                                                                       |
-| `GET /api/v1/policy/grants?applicationId=&schemaId=&status=&consentBypass=` | List access grants, optionally filtered                                                                            |
-| `POST /api/v1/policy/grants`                                                | Grant an application access to fields for `30d` or `365d`; with `consentBypass` and `legalBasis`, a consent bypass |
-| `GET /api/v1/policy/grants/{id}`                                            | Read one grant                                                                                                     |
-| `POST /api/v1/policy/grants/{id}/revoke`                                    | Revoke one grant; it is kept with status `revoked`                                                                 |
-| `GET /health`                                                               | `{"service": "policy-decision-point", "status": "healthy", "version": "0.8.0"}`                                    |
+| Method and path                                                             | Purpose                                                                                                                                      |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/policy/decide`                                                | Authorization decision for an application and a list of fields                                                                               |
+| `GET /api/v1/policy/fields?schemaId=`                                       | List field policies, optionally for one schema                                                                                               |
+| `POST /api/v1/policy/fields`                                                | Sync a schema's field policies (`201`)                                                                                                       |
+| `PATCH /api/v1/policy/fields/{id}`                                          | Edit `displayName`, `description`, `requiresAllowlist` or `requiresConsent`                                                                  |
+| `DELETE /api/v1/policy/fields/{id}`                                         | Delete a field policy and its grants (`204`)                                                                                                 |
+| `GET /api/v1/policy/grants?applicationId=&schemaId=&status=&consentBypass=` | List access grants, optionally filtered                                                                                                      |
+| `POST /api/v1/policy/grants`                                                | Grant an application access to fields for `grantDurationSeconds` (3600 to 31536000); with `consentBypass` and `legalBasis`, a consent bypass |
+| `GET /api/v1/policy/grants/{id}`                                            | Read one grant                                                                                                                               |
+| `POST /api/v1/policy/grants/{id}/revoke`                                    | Revoke one grant; it is kept with status `revoked`                                                                                           |
+| `GET /health`                                                               | `{"service": "policy-decision-point", "status": "healthy", "version": "0.8.0"}`                                                              |
 
 A decision request and response:
 

@@ -48,8 +48,26 @@ func insertGrant(t *testing.T, db *gorm.DB, schemaID, fieldName, applicationID s
 	}).Error)
 }
 
-func plainRequest(applicationID string, duration GrantDurationType, records ...AccessGrantCreateRequestRecord) *AccessGrantCreateRequest {
-	return &AccessGrantCreateRequest{ApplicationID: applicationID, GrantDuration: duration, Records: records}
+// Grant lengths the tests use, in seconds.
+const (
+	thirtyDays int64 = 30 * 24 * 60 * 60
+	oneYear    int64 = 365 * 24 * 60 * 60
+)
+
+func plainRequest(applicationID string, seconds int64, records ...AccessGrantCreateRequestRecord) *AccessGrantCreateRequest {
+	return &AccessGrantCreateRequest{ApplicationID: applicationID, GrantDurationSeconds: seconds, Records: records}
+}
+
+// grantLength returns how long a grant lasts from when it was last granted.
+// Granting sets updatedAt and expiresAt from the same clock reading, so the
+// difference is exact for a new grant and for a renewed one.
+func grantLength(t *testing.T, grant AccessGrantResponse) time.Duration {
+	t.Helper()
+	updatedAt, err := time.Parse(time.RFC3339, grant.UpdatedAt)
+	require.NoError(t, err)
+	expiresAt, err := time.Parse(time.RFC3339, grant.ExpiresAt)
+	require.NoError(t, err)
+	return expiresAt.Sub(updatedAt)
 }
 
 func TestNewService(t *testing.T) {
@@ -67,7 +85,7 @@ func TestService_RevokeAccessGrant(t *testing.T) {
 
 	grantIDs := map[string]string{}
 	for _, applicationID := range []string{"app-123", "app-456"} {
-		resp, err := service.CreateAccessGrants(plainRequest(applicationID, GrantDurationTypeOneMonth, email))
+		resp, err := service.CreateAccessGrants(plainRequest(applicationID, thirtyDays, email))
 		require.NoError(t, err)
 		require.Len(t, resp.Records, 1)
 		grantIDs[applicationID] = resp.Records[0].ID
@@ -95,7 +113,7 @@ func TestService_RevokeAccessGrant(t *testing.T) {
 	assert.ErrorIs(t, err, ErrAccessGrantNotFound)
 
 	// Granting again after a revoke creates a new active grant.
-	resp, err := service.CreateAccessGrants(plainRequest("app-123", GrantDurationTypeOneMonth, email))
+	resp, err := service.CreateAccessGrants(plainRequest("app-123", thirtyDays, email))
 	require.NoError(t, err)
 	assert.NotEqual(t, grantIDs["app-123"], resp.Records[0].ID)
 }
@@ -105,7 +123,7 @@ func TestService_GetAccessGrant(t *testing.T) {
 	service := NewService(db)
 	insertField(t, db, "schema-123", "person.email", true, false)
 
-	created, err := service.CreateAccessGrants(plainRequest("app-123", GrantDurationTypeOneMonth,
+	created, err := service.CreateAccessGrants(plainRequest("app-123", thirtyDays,
 		AccessGrantCreateRequestRecord{FieldName: "person.email", SchemaID: "schema-123"}))
 	require.NoError(t, err)
 
@@ -127,7 +145,7 @@ func TestService_ListAccessGrants(t *testing.T) {
 		insertField(t, db, schemaID, "field1", true, false)
 	}
 	for _, applicationID := range []string{"app-A", "app-B"} {
-		_, err := service.CreateAccessGrants(plainRequest(applicationID, GrantDurationTypeOneMonth,
+		_, err := service.CreateAccessGrants(plainRequest(applicationID, thirtyDays,
 			AccessGrantCreateRequestRecord{FieldName: "field1", SchemaID: "schema-1"},
 			AccessGrantCreateRequestRecord{FieldName: "field1", SchemaID: "schema-2"},
 		))
@@ -169,14 +187,14 @@ func TestService_ActiveGrants(t *testing.T) {
 	expired := time.Now().Add(-time.Hour)
 	insertGrant(t, db, "schema-1", "field1", "app-A", expired)
 	_, err := service.CreateAccessGrants(&AccessGrantCreateRequest{
-		ApplicationID: "app-A",
-		GrantDuration: GrantDurationTypeOneMonth,
-		Records:       []AccessGrantCreateRequestRecord{{SchemaID: "schema-1", FieldName: "field1"}},
-		ConsentBypass: true,
-		LegalBasis:    "Police Act s.12",
+		ApplicationID:        "app-A",
+		GrantDurationSeconds: thirtyDays,
+		Records:              []AccessGrantCreateRequestRecord{{SchemaID: "schema-1", FieldName: "field1"}},
+		ConsentBypass:        true,
+		LegalBasis:           "Police Act s.12",
 	})
 	require.NoError(t, err)
-	revoke, err := service.CreateAccessGrants(plainRequest("app-A", GrantDurationTypeOneMonth,
+	revoke, err := service.CreateAccessGrants(plainRequest("app-A", thirtyDays,
 		AccessGrantCreateRequestRecord{SchemaID: "schema-1", FieldName: "field2"}))
 	require.NoError(t, err)
 	_, err = service.RevokeAccessGrant(revoke.Records[0].ID)
@@ -217,7 +235,7 @@ func TestService_CreateAccessGrants_EdgeCases(t *testing.T) {
 		db := setupTestDB(t)
 		service := NewService(db)
 
-		resp, err := service.CreateAccessGrants(plainRequest("app-123", GrantDurationTypeOneMonth))
+		resp, err := service.CreateAccessGrants(plainRequest("app-123", thirtyDays))
 		assert.NoError(t, err)
 		assert.NotNil(t, resp)
 		assert.Equal(t, 0, len(resp.Records))
@@ -228,47 +246,44 @@ func TestService_CreateAccessGrants_EdgeCases(t *testing.T) {
 		service := NewService(db)
 		insertField(t, db, "schema-123", "field1", true, false)
 
-		_, err := service.CreateAccessGrants(plainRequest("app-123", "invalid-duration",
+		_, err := service.CreateAccessGrants(plainRequest("app-123", MaxGrantDurationSeconds+1,
 			AccessGrantCreateRequestRecord{FieldName: "field1", SchemaID: "schema-123"}))
 		assert.ErrorIs(t, err, ErrInvalidGrantRequest)
-		assert.Contains(t, err.Error(), "invalid grant duration")
+		assert.Contains(t, err.Error(), "grantDurationSeconds must be between 3600 and 31536000")
 	})
 
 	t.Run("CreateAccessGrants_FieldNotFound", func(t *testing.T) {
 		db := setupTestDB(t)
 		service := NewService(db)
 
-		_, err := service.CreateAccessGrants(plainRequest("app-123", GrantDurationTypeOneMonth,
+		_, err := service.CreateAccessGrants(plainRequest("app-123", thirtyDays,
 			AccessGrantCreateRequestRecord{FieldName: "nonexistent", SchemaID: "schema-123"}))
 		assert.ErrorIs(t, err, ErrFieldNotFound)
 		assert.EqualError(t, err, "field policy not found for schema_id schema-123 and field_name nonexistent")
 	})
 
-	t.Run("CreateAccessGrants_OneYearDuration", func(t *testing.T) {
+	t.Run("CreateAccessGrants_ExpiresAfterExactlyTheDuration", func(t *testing.T) {
 		db := setupTestDB(t)
 		service := NewService(db)
 		insertField(t, db, "schema-123", "field1", true, false)
 
-		resp, err := service.CreateAccessGrants(plainRequest("app-123", GrantDurationTypeOneYear,
+		resp, err := service.CreateAccessGrants(plainRequest("app-123", oneYear,
 			AccessGrantCreateRequestRecord{FieldName: "field1", SchemaID: "schema-123"}))
 		assert.NoError(t, err)
 		assert.NotNil(t, resp)
 		assert.Equal(t, 1, len(resp.Records))
 
-		// Verify expiration is approximately 1 year from now
-		expiresAt, _ := time.Parse(time.RFC3339, resp.Records[0].ExpiresAt)
-		expectedExpiry := time.Now().AddDate(1, 0, 0)
-		assert.WithinDuration(t, expectedExpiry, expiresAt, 5*time.Second)
+		assert.Equal(t, 365*24*time.Hour, grantLength(t, resp.Records[0]))
 	})
 
 	t.Run("CreateAccessGrants_InvalidRequest", func(t *testing.T) {
 		db := setupTestDB(t)
 		service := NewService(db)
 
-		_, err := service.CreateAccessGrants(plainRequest(" ", GrantDurationTypeOneMonth))
+		_, err := service.CreateAccessGrants(plainRequest(" ", thirtyDays))
 		assert.ErrorIs(t, err, ErrInvalidGrantRequest)
 
-		_, err = service.CreateAccessGrants(plainRequest("app-123", GrantDurationTypeOneMonth,
+		_, err = service.CreateAccessGrants(plainRequest("app-123", thirtyDays,
 			AccessGrantCreateRequestRecord{FieldName: "field1"}))
 		assert.ErrorIs(t, err, ErrInvalidGrantRequest)
 	})
@@ -279,12 +294,12 @@ func TestService_CreateAccessGrants_EdgeCases(t *testing.T) {
 		insertField(t, db, "schema-123", "field1", true, false)
 		field1 := AccessGrantCreateRequestRecord{FieldName: "field1", SchemaID: "schema-123"}
 
-		resp1, err := service.CreateAccessGrants(plainRequest("app-123", GrantDurationTypeOneMonth, field1))
+		resp1, err := service.CreateAccessGrants(plainRequest("app-123", thirtyDays, field1))
 		assert.NoError(t, err)
 		assert.NotNil(t, resp1)
 
 		// Re-grant with a different duration
-		resp2, err := service.CreateAccessGrants(plainRequest("app-123", GrantDurationTypeOneYear, field1))
+		resp2, err := service.CreateAccessGrants(plainRequest("app-123", oneYear, field1))
 		assert.NoError(t, err)
 		assert.NotNil(t, resp2)
 		assert.Equal(t, 1, len(resp2.Records))
@@ -296,10 +311,7 @@ func TestService_CreateAccessGrants_EdgeCases(t *testing.T) {
 		require.NoError(t, db.Model(&AccessGrant{}).Count(&count).Error)
 		assert.Equal(t, int64(1), count)
 
-		// Verify expiration is approximately 1 year from now
-		expiresAt, _ := time.Parse(time.RFC3339, resp2.Records[0].ExpiresAt)
-		expectedExpiry := time.Now().AddDate(1, 0, 0)
-		assert.WithinDuration(t, expectedExpiry, expiresAt, 5*time.Second)
+		assert.Equal(t, 365*24*time.Hour, grantLength(t, resp2.Records[0]), "the renewal sets the new length")
 	})
 
 	t.Run("CreateAccessGrants_MultipleFields", func(t *testing.T) {
@@ -308,7 +320,7 @@ func TestService_CreateAccessGrants_EdgeCases(t *testing.T) {
 		insertField(t, db, "schema-123", "field1", true, false)
 		insertField(t, db, "schema-123", "field2", true, false)
 
-		resp, err := service.CreateAccessGrants(plainRequest("app-123", GrantDurationTypeOneMonth,
+		resp, err := service.CreateAccessGrants(plainRequest("app-123", thirtyDays,
 			AccessGrantCreateRequestRecord{FieldName: "field1", SchemaID: "schema-123"},
 			AccessGrantCreateRequestRecord{FieldName: "field2", SchemaID: "schema-123"},
 		))

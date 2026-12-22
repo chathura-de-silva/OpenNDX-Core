@@ -64,9 +64,9 @@ func (s *Service) CreateAccessGrants(req *AccessGrantCreateRequest) (*AccessGran
 	}
 
 	now := time.Now().UTC()
-	expiresAt, ok := req.GrantDuration.ExpiresAt(now)
-	if !ok {
-		return nil, fmt.Errorf("%w: invalid grant duration %q", ErrInvalidGrantRequest, req.GrantDuration)
+	expiresAt, err := grantExpiresAt(now, req.GrantDurationSeconds)
+	if err != nil {
+		return nil, err
 	}
 
 	records := make([]AccessGrantResponse, 0, len(req.Records))
@@ -79,7 +79,7 @@ func (s *Service) CreateAccessGrants(req *AccessGrantCreateRequest) (*AccessGran
 		pairs = append(pairs, []any{record.SchemaID, record.FieldName})
 	}
 
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// Lock the fields' policies so concurrent grants for the same
 		// field are serialized and cannot both create an active grant.
 		var fields []field
