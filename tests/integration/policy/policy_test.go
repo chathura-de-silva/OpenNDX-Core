@@ -577,3 +577,98 @@ func TestPolicy_UpdateFieldPolicies(t *testing.T) {
 		cleanupFieldPolicies(t, schemaID)
 	})
 }
+
+// TestPolicy_ReplaceAccessGrants checks that replacing an application's
+// grants revokes the fields left out, so the PDP denies them.
+func TestPolicy_ReplaceAccessGrants(t *testing.T) {
+	schemaID := generateTestID("test-schema-replace")
+	appID := generateTestID("test-app-replace")
+	t.Cleanup(func() { cleanupFieldPolicies(t, schemaID) })
+
+	createBody, err := json.Marshal(FieldPolicyCreateRequest{
+		SchemaID: schemaID,
+		Records: []FieldPolicyCreateRequestRecord{
+			{FieldName: "person.fullName", Source: "primary", RequiresAllowlist: flag(true), RequiresConsent: flag(false)},
+			{FieldName: "person.email", Source: "primary", RequiresAllowlist: flag(true), RequiresConsent: flag(false)},
+		},
+	})
+	require.NoError(t, err)
+	createResp, err := http.Post(pdpBaseURL+"/api/v1/policy/fields", "application/json", bytes.NewBuffer(createBody))
+	require.NoError(t, err)
+	_ = createResp.Body.Close()
+	require.Equal(t, http.StatusCreated, createResp.StatusCode)
+
+	fullName := AccessGrantCreateRequestRecord{FieldName: "person.fullName", SchemaID: schemaID}
+	email := AccessGrantCreateRequestRecord{FieldName: "person.email", SchemaID: schemaID}
+	grantBody, err := json.Marshal(AccessGrantCreateRequest{
+		ApplicationID: appID,
+		Records:       []AccessGrantCreateRequestRecord{fullName, email},
+		GrantDuration: "30d",
+	})
+	require.NoError(t, err)
+	grantResp, err := http.Post(pdpBaseURL+"/api/v1/policy/grants", "application/json", bytes.NewBuffer(grantBody))
+	require.NoError(t, err)
+	_ = grantResp.Body.Close()
+	require.Equal(t, http.StatusOK, grantResp.StatusCode)
+
+	replace := func(body string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPut,
+			pdpBaseURL+"/api/v1/policy/applications/"+url.PathEscape(appID)+"/grants", bytes.NewBufferString(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		return resp
+	}
+
+	// A body without records is rejected rather than read as "revoke all".
+	missing := replace(`{"grantDuration":"30d"}`)
+	_ = missing.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, missing.StatusCode)
+
+	replaceBody, err := json.Marshal(map[string]any{
+		"grantDuration": "30d",
+		"records":       []AccessGrantCreateRequestRecord{fullName},
+	})
+	require.NoError(t, err)
+	replaceResp := replace(string(replaceBody))
+	defer func() { _ = replaceResp.Body.Close() }()
+	require.Equal(t, http.StatusOK, replaceResp.StatusCode)
+	var replaced AccessGrantListResponse
+	require.NoError(t, json.NewDecoder(replaceResp.Body).Decode(&replaced))
+	require.Len(t, replaced.Records, 1)
+	assert.Equal(t, "person.fullName", replaced.Records[0].FieldName)
+
+	listResp, err := http.Get(pdpBaseURL + "/api/v1/policy/grants?applicationId=" + url.QueryEscape(appID))
+	require.NoError(t, err)
+	defer func() { _ = listResp.Body.Close() }()
+	require.Equal(t, http.StatusOK, listResp.StatusCode)
+	var listed AccessGrantListResponse
+	require.NoError(t, json.NewDecoder(listResp.Body).Decode(&listed))
+	statuses := map[string]string{}
+	for _, grant := range listed.Records {
+		statuses[grant.FieldName] = grant.Status
+	}
+	assert.Equal(t, map[string]string{"person.fullName": "active", "person.email": "revoked"}, statuses)
+
+	decisionBody, err := json.Marshal(PolicyDecisionRequest{
+		ApplicationID: appID,
+		RequiredFields: []PolicyDecisionRequestRecord{
+			{FieldName: "person.fullName", SchemaID: schemaID},
+			{FieldName: "person.email", SchemaID: schemaID},
+		},
+	})
+	require.NoError(t, err)
+	decisionResp, err := http.Post(pdpBaseURL+"/api/v1/policy/decide", "application/json", bytes.NewBuffer(decisionBody))
+	require.NoError(t, err)
+	defer func() { _ = decisionResp.Body.Close() }()
+	require.Equal(t, http.StatusOK, decisionResp.StatusCode)
+	var decision PolicyDecisionResponse
+	require.NoError(t, json.NewDecoder(decisionResp.Body).Decode(&decision))
+	outcomes := map[string]string{}
+	for _, field := range decision.Fields {
+		outcomes[field.FieldName] = field.Outcome
+	}
+	assert.Equal(t, map[string]string{"person.fullName": "allow", "person.email": "deny"}, outcomes)
+}
