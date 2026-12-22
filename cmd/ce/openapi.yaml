@@ -566,6 +566,12 @@ paths:
                     error:
                       code: "BAD_REQUEST"
                       message: "failed to create consent record: appId is required"
+                grantDurationOutOfRange:
+                  summary: Grant duration outside the accepted range
+                  value:
+                    error:
+                      code: "BAD_REQUEST"
+                      message: "failed to create consent record: grantDurationSeconds must be between 60 and 2592000"
         '408':
           description: Request timeout
           content:
@@ -714,15 +720,18 @@ components:
         consentRequirement:
           $ref: '#/components/schemas/ConsentRequirement'
           description: Consent requirement for the data owner
-        grantDuration:
-          type: string
+        grantDurationSeconds:
+          type: integer
+          format: int64
           nullable: true
-          enum: [PT1H, PT6H, PT12H, P1D, P7D, P30D, "", null]
+          minimum: 60
+          maximum: 2592000
+          default: 3600
           description: |
-            How long the consent grant is valid once approved, as one of these ISO 8601
-            durations: 1 hour, 6 hours, 12 hours, 1 day, 7 days or 30 days. Any other value
-            gets `400`. If omitted or empty, defaults to `PT1H` (1 hour).
-          example: "P30D"
+            How long the consent grant is valid once approved, in seconds from the
+            approval: from 60 (1 minute) to 2592000 (30 days). A value outside that
+            range gets `400`. If omitted or null, defaults to 3600 (1 hour).
+          example: 2592000
         consentType:
           type: string
           enum: [realtime, offline]
@@ -752,7 +761,7 @@ components:
               displayName: "Date of Birth"
               description: "Your date of birth"
               owner: "citizen"
-        grantDuration: "P30D"
+        grantDurationSeconds: 2592000
         consentType: "realtime"
 
     ConsentResponseInternalView:
@@ -827,10 +836,11 @@ components:
           enum: [realtime, offline]
           description: The type of consent mechanism
           example: "realtime"
-        grantDuration:
-          type: string
-          description: How long access is granted for once approved (ISO 8601 duration)
-          example: "PT1H"
+        grantDurationSeconds:
+          type: integer
+          format: int64
+          description: How long access is granted for once approved, in seconds
+          example: 3600
         createdAt:
           type: string
           format: date-time
@@ -862,7 +872,7 @@ components:
         - ownerId
         - status
         - type
-        - grantDuration
+        - grantDurationSeconds
         - createdAt
         - updatedAt
         - fields
@@ -873,7 +883,7 @@ components:
         ownerId: "user123"
         status: "pending"
         type: "realtime"
-        grantDuration: "PT1H"
+        grantDurationSeconds: 3600
         createdAt: "2023-12-09T10:30:00Z"
         updatedAt: "2023-12-09T10:30:00Z"
         pendingExpiresAt: "2023-12-09T11:30:00Z"

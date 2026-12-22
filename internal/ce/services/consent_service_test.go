@@ -32,7 +32,7 @@ const consentRecordsDDL = `CREATE TABLE consent_records (
 	updated_at DATETIME NOT NULL,
 	pending_expires_at DATETIME,
 	grant_expires_at DATETIME,
-	grant_duration TEXT NOT NULL,
+	grant_duration_seconds INTEGER NOT NULL,
 	fields TEXT NOT NULL,
 	session_id TEXT,
 	consent_portal_url TEXT NOT NULL,
@@ -61,16 +61,16 @@ func insertConsent(t *testing.T, db *gorm.DB, ownerID, appID string, status mode
 	now := time.Now().UTC()
 	createdAt := now.Add(-age)
 	record := &models.ConsentRecord{
-		ConsentID:        uuid.New(),
-		OwnerID:          ownerID,
-		AppID:            appID,
-		Status:           string(status),
-		Type:             string(models.TypeRealtime),
-		CreatedAt:        createdAt,
-		UpdatedAt:        createdAt,
-		GrantDuration:    string(models.DurationOneHour),
-		Fields:           []models.ConsentField{{FieldName: "person.fullName", SchemaID: "schema-1", Owner: models.OwnerCitizen}},
-		ConsentPortalURL: "http://consent.example.com",
+		ConsentID:            uuid.New(),
+		OwnerID:              ownerID,
+		AppID:                appID,
+		Status:               string(status),
+		Type:                 string(models.TypeRealtime),
+		CreatedAt:            createdAt,
+		UpdatedAt:            createdAt,
+		GrantDurationSeconds: models.DefaultGrantDurationSeconds,
+		Fields:               []models.ConsentField{{FieldName: "person.fullName", SchemaID: "schema-1", Owner: models.OwnerCitizen}},
+		ConsentPortalURL:     "http://consent.example.com",
 	}
 	switch status {
 	case models.StatusPending:
@@ -288,8 +288,86 @@ func TestUpdateConsentStatusByPortalAction_ApprovesPending(t *testing.T) {
 	var record models.ConsentRecord
 	require.NoError(t, db.Where("consent_id = ?", pending.ConsentID).First(&record).Error)
 	assert.Equal(t, string(models.StatusApproved), record.Status)
-	assert.NotNil(t, record.GrantExpiresAt)
+	require.NotNil(t, record.GrantExpiresAt)
 	assert.Nil(t, record.PendingExpiresAt)
+	// Approval sets updated_at and grant_expires_at from one clock reading.
+	assert.Equal(t, time.Hour, record.GrantExpiresAt.Sub(record.UpdatedAt))
+}
+
+func TestUpdateConsentStatusByPortalAction_ApprovalGrantsTheStoredDuration(t *testing.T) {
+	svc, db := setupTestService(t)
+	pending := insertConsent(t, db, "owner-1", "app-a", models.StatusPending, time.Minute)
+	require.NoError(t, db.Model(pending).Update("grant_duration_seconds", 7200).Error)
+
+	require.NoError(t, svc.UpdateConsentStatusByPortalAction(context.Background(), models.ConsentPortalActionRequest{
+		ConsentID: pending.ConsentID.String(),
+		OwnerID:   "owner-1",
+		Action:    models.ActionApprove,
+		UpdatedBy: "owner-1",
+	}))
+
+	var record models.ConsentRecord
+	require.NoError(t, db.Where("consent_id = ?", pending.ConsentID).First(&record).Error)
+	require.NotNil(t, record.GrantExpiresAt)
+	assert.Equal(t, 2*time.Hour, record.GrantExpiresAt.Sub(record.UpdatedAt))
+}
+
+func createRequest(grantDurationSeconds *int64) models.CreateConsentRequest {
+	return models.CreateConsentRequest{
+		AppID: "app-a",
+		ConsentRequirement: models.ConsentRequirement{
+			Owner:   models.OwnerCitizen,
+			OwnerID: "owner-1",
+			Fields:  []models.ConsentField{{FieldName: "person.fullName", SchemaID: "schema-1", Owner: models.OwnerCitizen}},
+		},
+		GrantDurationSeconds: grantDurationSeconds,
+	}
+}
+
+func TestCreateConsentRecord_GrantDurationSeconds(t *testing.T) {
+	seconds := func(n int64) *int64 { return &n }
+	tests := map[string]struct {
+		requested *int64
+		want      int64
+	}{
+		"omitted gets the default": {nil, 3600},
+		"minimum":                  {seconds(60), 60},
+		"two hours":                {seconds(7200), 7200},
+		"maximum":                  {seconds(2592000), 2592000},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			svc, db := setupTestService(t)
+			created, err := svc.CreateConsentRecord(context.Background(), createRequest(tc.requested))
+			require.NoError(t, err)
+
+			var record models.ConsentRecord
+			require.NoError(t, db.Where("consent_id = ?", created.ConsentID).First(&record).Error)
+			assert.Equal(t, tc.want, record.GrantDurationSeconds)
+
+			view, err := svc.GetConsentPortalView(context.Background(), created.ConsentID, "owner-1")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, view.GrantDurationSeconds)
+		})
+	}
+
+	for name, requested := range map[string]int64{
+		"zero":          0,
+		"negative":      -3600,
+		"below minimum": 59,
+		"above maximum": 2592001,
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, db := setupTestService(t)
+			_, err := svc.CreateConsentRecord(context.Background(), createRequest(&requested))
+			assert.ErrorIs(t, err, models.ErrConsentCreateFailed)
+			assert.ErrorContains(t, err, "grantDurationSeconds must be between 60 and 2592000")
+
+			var count int64
+			require.NoError(t, db.Model(&models.ConsentRecord{}).Count(&count).Error)
+			assert.Zero(t, count, "nothing is stored")
+		})
+	}
 }
 
 func TestUpdateConsentStatusByPortalAction_RejectsNonPending(t *testing.T) {

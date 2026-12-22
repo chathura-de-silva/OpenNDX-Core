@@ -416,7 +416,7 @@ func createConsent(t *testing.T, appID, schemaID, fieldName, ownerID string) str
 				},
 			},
 		},
-		"grantDuration": "P30D",
+		"grantDurationSeconds": 2592000,
 	}
 	jsonData, err := json.Marshal(consentReq)
 	require.NoError(t, err)

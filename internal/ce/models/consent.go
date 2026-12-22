@@ -43,12 +43,12 @@ type ConsentRecord struct {
 	// Set when status is pending, cleared when status changes to approved/rejected
 	PendingExpiresAt *time.Time `gorm:"column:pending_expires_at;type:timestamp with time zone;index:idx_consent_records_pending_expires_at" json:"pending_expires_at,omitempty"`
 	// GrantExpiresAt is the timestamp when an approved consent grant expires
-	// Calculated by adding GrantDuration to the current time when consent is approved
+	// Calculated by adding GrantDurationSeconds to the current time when consent is approved
 	// Only set when status is approved
 	GrantExpiresAt *time.Time `gorm:"column:grant_expires_at;type:timestamp with time zone;index:idx_consent_records_grant_expires_at" json:"grant_expires_at,omitempty"`
-	// GrantDuration is the duration to add to current time when approving consent (e.g., "P30D", "1h")
-	// Used to calculate GrantExpiresAt: GrantExpiresAt = current_time + GrantDuration
-	GrantDuration string `gorm:"column:grant_duration;type:varchar(50);not null" json:"grant_duration"`
+	// GrantDurationSeconds is how long access lasts once the owner approves:
+	// GrantExpiresAt = approval time + GrantDurationSeconds
+	GrantDurationSeconds int64 `gorm:"column:grant_duration_seconds;not null" json:"grant_duration_seconds"`
 	// Fields is the list of data fields that require consent (stored as array of field names)
 	Fields []ConsentField `gorm:"column:fields;type:jsonb;serializer:json;not null" json:"fields"`
 	// SessionID is the session identifier for tracking the consent flow
